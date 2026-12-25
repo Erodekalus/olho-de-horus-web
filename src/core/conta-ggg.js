@@ -9,9 +9,17 @@ const BASE = 'https://www.pathofexile.com';
 function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
   const arqSessao = path.join(pastaDados, 'ggg-sessao.bin');
   let sessaoId = null;
+  let apiWin = null;
 
   function getPartition() {
     return session ? session.fromPartition('persist:ggg') : null;
+  }
+
+  function fecharApiWin() {
+    if (apiWin && !apiWin.isDestroyed()) {
+      try { apiWin.close(); } catch {}
+    }
+    apiWin = null;
   }
 
   function carregarSessao() {
@@ -50,6 +58,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
   }
 
   async function desconectar() {
+    fecharApiWin();
     salvarSessao(null);
     const part = getPartition();
     if (part) {
@@ -61,6 +70,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
   }
 
   function abrirLogin() {
+    fecharApiWin();
     return new Promise((resolve) => {
       const part = getPartition();
       if (!BrowserWindow || !part) {
@@ -133,7 +143,59 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     } catch {}
   }
 
-  async function rawGet(caminho, accept = 'application/json, text/plain, */*') {
+  // Janela oculta na mesma origem (https://www.pathofexile.com) para passar pelo Cloudflare/WAF naturalmente
+  function garantirApiWin() {
+    if (apiWin && !apiWin.isDestroyed()) {
+      const u = apiWin.webContents.getURL() || '';
+      if (u.startsWith(BASE) && !u.includes('/login')) return Promise.resolve(apiWin);
+    }
+    fecharApiWin();
+    return new Promise((resolve, reject) => {
+      if (!BrowserWindow) {
+        reject(new Error('BrowserWindow indisponível.'));
+        return;
+      }
+      const w = new BrowserWindow({
+        show: false,
+        width: 800,
+        height: 600,
+        webPreferences: {
+          partition: 'persist:ggg',
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      apiWin = w;
+      let resolvido = false;
+      const timer = setTimeout(() => {
+        if (!resolvido) {
+          resolvido = true;
+          resolve(w);
+        }
+      }, 10000);
+
+      w.webContents.once('did-finish-load', () => {
+        clearTimeout(timer);
+        if (!resolvido) {
+          resolvido = true;
+          resolve(w);
+        }
+      });
+      w.webContents.once('did-fail-load', (_e, _code, desc) => {
+        clearTimeout(timer);
+        if (!resolvido) {
+          resolvido = true;
+          reject(new Error(`Falha ao carregar pathofexile.com: ${desc}`));
+        }
+      });
+      w.on('closed', () => {
+        if (apiWin === w) apiWin = null;
+      });
+      w.loadURL(`${BASE}/my-account`);
+    });
+  }
+
+  async function browserFetch(caminho) {
     const sid = carregarSessao();
     if (!sid) {
       const e = new Error('Conta GGG não conectada.');
@@ -144,46 +206,42 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     const part = getPartition();
     await garantirCookieNaParticao(part, sid);
 
-    const usarPartFetch = part && typeof part.fetch === 'function';
-    const r = usarPartFetch
-      ? await part.fetch(`${BASE}${caminho}`, {
-          credentials: 'include',
-          headers: {
-            Accept: accept,
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-        })
-      : await fetchFn(`${BASE}${caminho}`, {
-          headers: {
-            Accept: accept,
-            Cookie: `POESESSID=${sid}`,
-          },
-        });
+    if (BrowserWindow) {
+      const w = await garantirApiWin();
+      const res = await w.webContents.executeJavaScript(`
+        (async () => {
+          const r = await fetch(${JSON.stringify(caminho)}, {
+            credentials: 'include',
+            headers: { 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' }
+          });
+          const text = await r.text();
+          return { status: r.status, ok: r.ok, url: r.url, text };
+        })()
+      `);
+      return res;
+    }
 
+    const r = await fetchFn(`${BASE}${caminho}`, {
+      headers: { Accept: 'application/json', Cookie: `POESESSID=${sid}` },
+    });
+    return { status: r.status, ok: r.ok, url: r.url, text: await r.text() };
+  }
+
+  async function apiGet(caminho) {
+    const r = await browserFetch(caminho);
     if (r.status === 401) {
       const e = new Error('Sessão da GGG expirada (HTTP 401). Reconecte sua conta.');
       e.expirada = true;
       throw e;
     }
     if (r.status === 403) {
-      const cf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('cf-mitigated') : null;
-      const e = new Error(
-        cf
-          ? 'Bloqueio do Cloudflare (HTTP 403). Desconecte e faça login novamente na janela oficial.'
-          : 'Acesso negado pela API GGG (HTTP 403). Desconecte e reconecte sua conta.'
-      );
+      const e = new Error('Acesso negado pela API GGG (HTTP 403). Desconecte e reconecte sua conta.');
       e.expirada = true;
       throw e;
     }
-    return r;
-  }
-
-  async function apiGet(caminho) {
-    const r = await rawGet(caminho);
     if (!r.ok) throw new Error(`Erro da API GGG (HTTP ${r.status})`);
-    const txt = await r.text();
     try {
-      return JSON.parse(txt);
+      return JSON.parse(r.text);
     } catch {
       const e = new Error('Resposta inesperada do pathofexile.com (não-JSON). Tente reconectar.');
       e.expirada = true;
@@ -193,12 +251,11 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
   async function obterNomeConta() {
     try {
-      const r = await rawGet('/my-account', 'text/html');
-      if (r.ok) {
-        const html = await r.text();
-        const m1 = html.match(/\/account\/view-profile\/([^"/?#<]+)/);
+      const r = await browserFetch('/my-account');
+      if (r.ok && r.text) {
+        const m1 = r.text.match(/\/account\/view-profile\/([^"/?#<]+)/);
         if (m1 && m1[1]) return decodeURIComponent(m1[1]);
-        const m2 = html.match(/"name"\s*:\s*"([^"]+)"/);
+        const m2 = r.text.match(/"name"\s*:\s*"([^"]+)"/);
         if (m2 && m2[1]) return m2[1];
       }
     } catch {}
@@ -236,7 +293,6 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       }
     }
 
-    // Se ambas vieram vazias, tenta descobrir o accountName no /my-account e consultar explicitamente
     const accountName = await obterNomeConta();
     if (accountName) {
       const q = encodeURIComponent(accountName);
