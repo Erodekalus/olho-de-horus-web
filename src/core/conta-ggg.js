@@ -264,6 +264,12 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     return { status: r.status, ok: r.ok, url: r.url, text: await r.text() };
   }
 
+  function normalizarAccountHash(acc) {
+    if (!acc) return null;
+    // URLs de perfil usam Nome-1234; API character-window exige Nome#1234
+    return String(acc).replace(/-(\d{3,6})$/, '#$1');
+  }
+
   async function obterNomeConta() {
     const meta = lerMeta();
     if (meta.accountName) return meta.accountName;
@@ -292,20 +298,31 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     if (!BrowserWindow || !accountName) return { chars: [], info: 'sem accountName' };
     const url = `${BASE}/account/view-profile/${encodeURIComponent(accountName)}/characters`;
     const w = await garantirApiWin(url);
+    // Aguarda JS da página hidratar a lista de personagens
+    await new Promise((r) => setTimeout(r, 1500));
     const dados = await w.webContents.executeJavaScript(`
       (() => {
         const html = document.documentElement.innerHTML || '';
-        // Tenta extrair JSON embutido na página (PoE profile script)
-        const m = html.match(/characters"?\\s*[:=]\\s*(\\[\\s*\\{[\\s\\S]*?\\}\\s*\\])/);
-        if (m) {
-          try { return { via: 'json', chars: JSON.parse(m[1]) }; } catch {}
+        // 1. Tenta extrair JSON embutido em scripts da página
+        const regexes = [
+          /"characters"\\s*:\\s*(\\[\\s*\\{[\\s\\S]*?\\}\\s*\\])/,
+          /characters\\s*[:=]\\s*(\\[\\s*\\{[\\s\\S]*?\\}\\s*\\])/,
+        ];
+        for (const rx of regexes) {
+          const m = html.match(rx);
+          if (m) {
+            try {
+              const arr = JSON.parse(m[1]);
+              if (Array.isArray(arr) && arr.length) return { via: 'json', chars: arr };
+            } catch {}
+          }
         }
-        // Tenta extrair elementos DOM da lista de personagens
-        const els = Array.from(document.querySelectorAll('.character, .character-list li, [data-character]'));
+        // 2. Tenta extrair elementos DOM da lista de personagens
+        const els = Array.from(document.querySelectorAll('.character, .character-list li, [data-character], .characters li'));
         const chars = els.map((el) => ({
           name: el.getAttribute('data-character') || el.querySelector('.name, h3, .characterName')?.textContent?.trim() || '',
-          class: el.querySelector('.class, .characterClass')?.textContent?.trim() || '',
-          level: parseInt((el.querySelector('.level, .characterLevel')?.textContent || '').replace(/\\D+/g, ''), 10) || 0,
+          class: el.querySelector('.class, .characterClass, .ascendancy')?.textContent?.trim() || '',
+          level: parseInt((el.querySelector('.level, .characterLevel')?.textContent || el.textContent || '').match(/(?:Level|Nível)\\s*(\\d+)/i)?.[1] || '0', 10) || 0,
           league: el.querySelector('.league')?.textContent?.trim() || '',
         })).filter((x) => x.name);
         return { via: 'dom', title: document.title, url: location.href, chars };
@@ -316,8 +333,9 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
   async function listarPersonagens() {
     const diag = [];
-    const accountName = await obterNomeConta();
-    const qAcc = accountName ? encodeURIComponent(accountName) : null;
+    const rawAcc = await obterNomeConta();
+    const accountHash = normalizarAccountHash(rawAcc);
+    const qAcc = accountHash ? encodeURIComponent(accountHash) : null;
 
     const tentativas = [
       { rota: '/character-window/get-characters?realm=poe2', opts: {} },
@@ -331,6 +349,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
             body: `accountName=${qAcc}&realm=poe2`,
           },
         },
+        { rota: `/character-window/get-characters?accountName=${qAcc}`, opts: {} },
       ] : []),
       { rota: '/character-window/get-characters', opts: {} },
     ];
@@ -347,7 +366,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
           const res = JSON.parse(r.text);
           const lista = extrairLista(res);
           if (lista && lista.length) {
-            return { chars: lista.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName, diag };
+            return { chars: lista.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName: accountHash, diag };
           }
           diag.push(`${t.rota}: ${res && res.error ? res.error.message : '0 chars'}`);
         } else {
@@ -360,12 +379,11 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       }
     }
 
-    // Fallback direto pela página oficial do perfil
-    if (accountName) {
+    if (rawAcc) {
       try {
-        const pg = await lerPersonagensDaPagina(accountName);
+        const pg = await lerPersonagensDaPagina(rawAcc);
         if (pg.chars && pg.chars.length) {
-          return { chars: pg.chars.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName, diag };
+          return { chars: pg.chars.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName: accountHash, diag };
         }
         diag.push(`perfil(${pg.via || 'html'}): 0 chars (titulo: ${pg.title || '?'})`);
       } catch (e) {
@@ -373,7 +391,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       }
     }
 
-    return { chars: [], accountName, diag };
+    return { chars: [], accountName: accountHash || rawAcc, diag };
   }
 
   return {
