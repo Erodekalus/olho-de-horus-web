@@ -395,29 +395,18 @@
     render();
   });
 
-  // Fallback para prévia interativa fora do Electron
+  // Sem dados de exemplo: fora do Electron, informa que a conexão real ocorre no app Windows (.exe)
   function criarFallbackConta() {
-    let demo = { conectado: false, carregando: false, erro: null, chars: [], selecionado: null };
-    const listaDemo = [
-      { name: 'MinhaBruxa', class: 'Lich', level: 43, league: 'Standard' },
-      { name: 'MeuDuelista', class: 'Weapon Master', level: 55, league: 'Standard' },
-      { name: 'ArqueiraTemp', class: 'Deadeye', level: 68, league: 'Dawn of the Hunt' },
-    ];
+    const vazio = { conectado: false, carregando: false, erro: null, chars: [], selecionado: null };
     return {
-      obter: () => Promise.resolve({ ...demo }),
-      conectar: () => {
-        demo = { conectado: true, carregando: false, erro: null, chars: listaDemo, selecionado: 'MinhaBruxa' };
-        return Promise.resolve({ ...demo });
-      },
-      desconectar: () => {
-        demo = { conectado: false, carregando: false, erro: null, chars: [], selecionado: null };
-        return Promise.resolve({ ...demo });
-      },
-      listarPersonagens: () => Promise.resolve({ ...demo }),
-      selecionarPersonagem: (nome) => {
-        demo = { ...demo, selecionado: nome };
-        return Promise.resolve({ ...demo });
-      },
+      obter: () => Promise.resolve({ ...vazio }),
+      conectar: () => Promise.resolve({
+        ...vazio,
+        erro: 'A conexão oficial com o pathofexile.com (POESESSID) exige o aplicativo Windows (.exe portátil). No navegador comum não é possível capturar a sessão da GGG.',
+      }),
+      desconectar: () => Promise.resolve({ ...vazio }),
+      listarPersonagens: () => Promise.resolve({ ...vazio }),
+      selecionarPersonagem: () => Promise.resolve({ ...vazio }),
       aoAtualizar: () => {},
     };
   }
