@@ -159,7 +159,7 @@ function iniciar() {
       }
     }
 
-    async function atualizarPersonagens() {
+    async function atualizarPersonagens(forcar = false) {
       if (!contaGgg.estaConectado()) {
         estadoConta.conectado = false;
         estadoConta.accountName = null;
@@ -173,7 +173,7 @@ function iniciar() {
       estadoConta.erro = null;
       enviarConta();
       try {
-        const res = await contaGgg.listarPersonagens();
+        const res = await contaGgg.listarPersonagens(forcar);
         const lista = Array.isArray(res) ? res : (res.chars || []);
         estadoConta.conectado = true;
         estadoConta.accountName = res.accountName || estadoConta.accountName;
@@ -197,7 +197,7 @@ function iniciar() {
     ipcMain.handle('conta:conectar', async () => {
       const r = await contaGgg.abrirLogin();
       if (r && r.conectado) {
-        return atualizarPersonagens();
+        return atualizarPersonagens(true);
       }
       return { ...estadoConta, erro: r && r.erro ? r.erro : null };
     });
@@ -212,7 +212,7 @@ function iniciar() {
       return { ...estadoConta };
     });
 
-    ipcMain.handle('conta:listar-personagens', () => atualizarPersonagens());
+    ipcMain.handle('conta:listar-personagens', () => atualizarPersonagens(true));
 
     ipcMain.handle('conta:selecionar-personagem', (_e, nome) => {
       estadoConta.selecionado = String(nome || '') || null;
