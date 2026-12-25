@@ -19,3 +19,10 @@ contextBridge.exposeInMainWorld('horusConta', {
   selecionarPersonagem: (nome) => ipcRenderer.invoke('conta:selecionar-personagem', nome),
   aoAtualizar: (cb) => ipcRenderer.on('conta:atualizada', (_e, dados) => cb(dados)),
 });
+
+contextBridge.exposeInMainWorld('horusLogs', {
+  obter: () => ipcRenderer.invoke('logs:obter'),
+  limpar: () => ipcRenderer.invoke('logs:limpar'),
+  abrirPasta: () => ipcRenderer.invoke('logs:abrir-pasta'),
+  aoLog: (cb) => ipcRenderer.on('logs:novo', (_e, linha) => cb(linha)),
+});

@@ -1,7 +1,7 @@
 {
   "name": "olho-de-horus",
   "productName": "Olho de Horus",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Olho de Horus — Assistente Overlay e Buscador de Conta GGG para Path of Exile 2",
   "main": "src/main.js",
   "author": "Erodekalus",

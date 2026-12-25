@@ -1,18 +1,23 @@
-// Olho de Horus — Conexão oficial com a conta GGG (Etapa 2: Login + Lista de Personagens)
+// Olho de Horus — Conexão oficial com a conta GGG (Etapa 2: Login + Lista de Personagens + Log)
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 
 const BASE = 'https://www.pathofexile.com';
+const BASE_POE2 = 'https://pathofexile2.com';
 
-function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
+function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logger }) {
   const arqSessao = path.join(pastaDados, 'ggg-sessao.bin');
   const arqMeta = path.join(pastaDados, 'ggg-meta.json');
   const arqCache = path.join(pastaDados, 'ggg-chars-cache.json');
   let sessaoId = null;
   let apiWin = null;
   let bloqueadoAte = 0;
+
+  const log = (nivel, msg, extra) => {
+    if (logger && typeof logger[nivel] === 'function') logger[nivel]('GGG', msg, extra);
+  };
 
   function getPartition() {
     return session ? session.fromPartition('persist:ggg') : null;
@@ -49,13 +54,17 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         if (fs.existsSync(arqSessao)) fs.unlinkSync(arqSessao);
         if (fs.existsSync(arqMeta)) fs.unlinkSync(arqMeta);
         if (fs.existsSync(arqCache)) fs.unlinkSync(arqCache);
+        log('info', 'Sessão removida localmente');
         return;
       }
       const dados = safeStorage && safeStorage.isEncryptionAvailable()
         ? safeStorage.encryptString(id)
         : Buffer.from(id, 'utf8');
       fs.writeFileSync(arqSessao, dados);
-    } catch {}
+      log('info', `Sessão POESESSID salva (${id.slice(0, 6)}…)`);
+    } catch (e) {
+      log('erro', 'Falha ao salvar sessão', e.message);
+    }
   }
 
   function lerMeta() {
@@ -103,9 +112,11 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
   function abrirLogin() {
     fecharApiWin();
+    log('info', 'Abrindo janela oficial de login GGG');
     return new Promise((resolve) => {
       const part = getPartition();
       if (!BrowserWindow || !part) {
+        log('erro', 'BrowserWindow ou partition indisponível');
         resolve({ ok: false, erro: 'Janela de login indisponível.' });
         return;
       }
@@ -133,6 +144,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         try {
           const urlAtual = win.webContents.getURL() || '';
           const titulo = win.webContents.getTitle() || '';
+          log('info', 'Login navegado', { urlAtual, titulo });
           if (!urlAtual.startsWith(BASE) || urlAtual.includes('/login') || /just a moment/i.test(titulo)) return;
           const cookies = await part.cookies.get({ url: BASE, name: 'POESESSID' });
           const c = cookies && cookies.find((x) => x.value);
@@ -149,11 +161,16 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
                   return null;
                 })()
               `);
-              if (acc) salvarMeta({ accountName: acc });
+              if (acc) {
+                salvarMeta({ accountName: acc });
+                log('info', 'Conta detectada no login', acc);
+              }
             } catch {}
             finalizar({ ok: true, conectado: true });
           }
-        } catch {}
+        } catch (e) {
+          log('erro', 'Erro ao checar cookie no login', e.message);
+        }
       };
 
       win.webContents.on('did-finish-load', checarCookie);
@@ -164,6 +181,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
           if (c && c.value) salvarSessao(c.value);
         } catch {}
         const ok = !!carregarSessao();
+        log('info', 'Janela de login fechada', { ok });
         finalizar({ ok, conectado: ok, cancelado: !ok });
       });
       win.loadURL(`${BASE}/login`);
@@ -197,7 +215,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       if (apiWin && !apiWin.isDestroyed()) {
         const u = apiWin.webContents.getURL() || '';
         const t = apiWin.webContents.getTitle() || '';
-        if (u.startsWith(BASE) && !u.includes('/login') && !/just a moment/i.test(t) && urlDestino === `${BASE}/`) {
+        if (u.startsWith(urlDestino) && !u.includes('/login') && !/just a moment/i.test(t) && urlDestino === `${BASE}/`) {
           resolve(apiWin);
           return;
         }
@@ -221,17 +239,26 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         if (resolvido) return;
         resolvido = true;
         clearTimeout(timer);
+        log('info', 'Janela API pronta', { url: w.webContents.getURL(), titulo: w.webContents.getTitle() });
         resolve(w);
       };
 
-      const timer = setTimeout(concluir, 12000);
+      const timer = setTimeout(() => {
+        log('warn', 'Timeout aguardando did-finish-load na janela API', urlDestino);
+        concluir();
+      }, 12000);
+
       const onLoad = () => {
         const t = w.webContents.getTitle() || '';
-        if (/just a moment/i.test(t)) return;
+        if (/just a moment/i.test(t)) {
+          log('warn', 'Cloudflare challenge detectado, aguardando…', t);
+          return;
+        }
         w.webContents.removeListener('did-finish-load', onLoad);
         concluir();
       };
       w.webContents.on('did-finish-load', onLoad);
+      log('info', 'Carregando URL na janela oculta', urlDestino);
       w.loadURL(urlDestino);
     });
   }
@@ -249,7 +276,8 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
     if (BrowserWindow) {
       const w = await garantirApiWin();
-      return w.webContents.executeJavaScript(`
+      log('info', `GET ${caminho}`);
+      const res = await w.webContents.executeJavaScript(`
         (async () => {
           const r = await fetch(${JSON.stringify(caminho)}, {
             method: 'GET',
@@ -262,6 +290,13 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
           return { status: r.status, ok: r.ok, retryAfter, rlState, text };
         })()
       `);
+      log(res.ok ? 'info' : 'warn', `Resposta ${caminho}`, {
+        status: res.status,
+        rlState: res.rlState || undefined,
+        retryAfter: res.retryAfter || undefined,
+        body: String(res.text || '').slice(0, 180),
+      });
+      return res;
     }
 
     const r = await fetchFn(`${BASE}${caminho}`, {
@@ -291,10 +326,13 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         if (m1 && m1[1]) {
           const acc = decodeURIComponent(m1[1]);
           salvarMeta({ accountName: acc });
+          log('info', 'accountName extraído de /my-account', acc);
           return acc;
         }
       }
-    } catch {}
+    } catch (e) {
+      log('warn', 'Falha ao obter accountName', e.message);
+    }
     return null;
   }
 
@@ -304,9 +342,71 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     return null;
   }
 
+  // Verifica interface web oficial do PoE 2: https://pathofexile2.com/my-account/characters
+  async function lerPoe2WebCharacters() {
+    if (!BrowserWindow) return { chars: [], info: 'sem BrowserWindow' };
+    try {
+      const w = await garantirApiWin(`${BASE_POE2}/my-account/characters`);
+      await new Promise((r) => setTimeout(r, 2000));
+      const dados = await w.webContents.executeJavaScript(`
+        (() => {
+          const url = location.href;
+          const title = document.title;
+          const html = document.documentElement.innerHTML || '';
+          const textSample = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+          // Tenta capturar JSON de personagens no HTML/Next/Nuxt/React state
+          const matches = [
+            html.match(/"characters"\\s*:\\s*(\\[\\s*\\{[\\s\\S]*?\\}\\s*\\])/),
+            html.match(/characters\\s*[:=]\\s*(\\[\\s*\\{[\\s\\S]*?\\}\\s*\\])/),
+          ];
+          for (const m of matches) {
+            if (m) {
+              try {
+                const arr = JSON.parse(m[1]);
+                if (Array.isArray(arr) && arr.length) return { via: 'poe2-json', url, title, chars: arr };
+              } catch {}
+            }
+          }
+          // Tenta DOM do pathofexile2.com
+          const els = Array.from(document.querySelectorAll('[class*="character"], .character-row, .character-card, tr, li'));
+          const chars = [];
+          for (const el of els) {
+            const t = (el.innerText || '').trim();
+            const lv = t.match(/(?:Level|Nível|Lvl)\\s*(\\d+)/i);
+            if (lv && t.length < 180) {
+              const lines = t.split(/\\n+/).map((s) => s.trim()).filter(Boolean);
+              if (lines.length >= 2) {
+                chars.push({
+                  name: lines[0],
+                  level: parseInt(lv[1], 10) || 0,
+                  class: lines.find((l) => !/level|nível|league|standard|hardcore/i.test(l) && l !== lines[0]) || '',
+                  league: lines.find((l) => /standard|league|hardcore|dawn|abyss|conqueror/i.test(l)) || 'PoE 2',
+                });
+              }
+            }
+          }
+          return { via: 'poe2-dom', url, title, textSample, chars };
+        })()
+      `);
+      log('info', 'Leitura pathofexile2.com/my-account/characters', {
+        via: dados?.via,
+        url: dados?.url,
+        title: dados?.title,
+        qtd: dados?.chars?.length || 0,
+        amostra: dados?.textSample,
+      });
+      return dados || { chars: [] };
+    } catch (e) {
+      log('erro', 'Erro ao ler pathofexile2.com', e.message);
+      return { chars: [], info: e.message };
+    }
+  }
+
   async function listarPersonagens(forcar = false) {
+    log('info', 'Iniciando listarPersonagens', { forcar });
     const cache = lerCacheChars();
     if (!forcar && cache && (Date.now() - (cache.atualizadoEm || 0)) < 10 * 60 * 1000) {
+      log('info', 'Retornando personagens do cache local', { qtd: cache.chars.length });
       return { chars: cache.chars, accountName: cache.accountName, diag: ['Usando cache local (< 10 min) para evitar rate limit.'] };
     }
 
@@ -314,6 +414,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     const ate = Math.max(bloqueadoAte, meta.bloqueadoAte || 0);
     if (Date.now() < ate) {
       const seg = Math.ceil((ate - Date.now()) / 1000);
+      log('warn', `Rate limit ativo (${seg}s restantes)`);
       if (cache) {
         return { chars: cache.chars, accountName: cache.accountName, diag: [`Rate limit GGG ativo (${seg}s). Exibindo lista em cache.`] };
       }
@@ -324,8 +425,8 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     const rawAcc = await obterNomeConta();
     const accountHash = normalizarAccountHash(rawAcc);
     const qAcc = accountHash ? encodeURIComponent(accountHash) : null;
+    log('info', 'Conta identificada', { rawAcc, accountHash });
 
-    // Faz apenas 1 requisição principal primeiro (evita estourar o rate limit de character list da GGG!)
     const rotas = [
       qAcc ? `/character-window/get-characters?accountName=${qAcc}&realm=poe2` : '/character-window/get-characters?realm=poe2',
       qAcc ? `/character-window/get-characters?accountName=${qAcc}` : '/character-window/get-characters',
@@ -349,7 +450,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         if (cache) {
           return { chars: cache.chars, accountName: cache.accountName, diag: [`HTTP 429 — aguarde ${waitSec}s. Exibindo cache.`] };
         }
-        throw new Error(`Limite de requisições da GGG atingido (HTTP 429). Aguarde ${waitSec}s sem tentar novamente. (${r.rlState || rota})`);
+        throw new Error(`Limite de requisições da GGG atingido (HTTP 429). Aguarde ${waitSec}s sem tentar novamente.`);
       }
 
       if (r.ok) {
@@ -358,13 +459,23 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
         if (lista && lista.length) {
           const ordenados = lista.sort((a, b) => (b.level || 0) - (a.level || 0));
           salvarCacheChars(ordenados, accountHash);
+          log('info', `Personagens carregados via ${rota}`, { qtd: ordenados.length });
           return { chars: ordenados, accountName: accountHash, diag };
         }
         diag.push(`${rota}: ${res && res.error ? res.error.message : `0 chars (${String(r.text).slice(0, 100)})`}`);
       } else {
-        diag.push(`${rota}: HTTP ${r.status} (${String(r.text || '').replace(/<[^>]+>/g, ' ').trim().slice(0, 100)})`);
+        diag.push(`${rota}: HTTP ${r.status}`);
       }
     }
+
+    // Fallback: tenta interface web oficial do PoE 2 (pathofexile2.com/my-account/characters)
+    const poe2Res = await lerPoe2WebCharacters();
+    if (poe2Res.chars && poe2Res.chars.length) {
+      const ordenados = poe2Res.chars.sort((a, b) => (b.level || 0) - (a.level || 0));
+      salvarCacheChars(ordenados, accountHash);
+      return { chars: ordenados, accountName: accountHash, diag };
+    }
+    diag.push(`pathofexile2.com (${poe2Res.via || 'erro'}): 0 chars (url: ${poe2Res.url || '?'}, titulo: ${poe2Res.title || '?'})`);
 
     return { chars: [], accountName: accountHash || rawAcc, diag };
   }

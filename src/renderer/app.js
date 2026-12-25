@@ -17,13 +17,20 @@
   };
 
   const contaBridge = window.horusConta || criarFallbackConta();
+  const logsBridge = window.horusLogs || {
+    obter: () => Promise.resolve({ linhas: ['[preview] Logs do backend disponíveis apenas no .exe'], caminho: '' }),
+    limpar: () => Promise.resolve({ linhas: [] }),
+    abrirPasta: () => {},
+    aoLog: () => {},
+  };
 
   const state = {
     tab: 'inicio',
     collapsed: false,
     filtro: '',
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '0.2.0' },
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '0.2.8' },
     conta: { conectado: false, carregando: false, erro: null, chars: [], selecionado: null },
+    logs: { linhas: [], caminho: '' },
   };
 
   function aplicarEstadoOverlay(ov) {
@@ -259,6 +266,28 @@
       return;
     }
 
+    if (state.tab === 'logs') {
+      root.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Logs do Backend</h1>
+            <p class="page-sub">${state.logs.caminho ? `Arquivo: ${esc(state.logs.caminho)}` : 'Registro em tempo real das requisições e autenticação GGG.'}</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="btn-copy-logs" class="btn-gold-solid">Copiar Logs</button>
+            <button id="btn-open-log-dir" class="btn-outline">Abrir Pasta</button>
+            <button id="btn-clear-logs" class="btn-outline">Limpar</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-kicker">REGISTRO DE EVENTOS (${state.logs.linhas.length})</div>
+          <div class="log-box">${state.logs.linhas.length ? esc(state.logs.linhas.join('\n')) : 'Nenhum log registrado ainda.'}</div>
+        </div>
+      `;
+      bindEvents();
+      return;
+    }
+
     if (state.tab === 'config') {
       const pct = Math.round((state.overlay.opacidade || 0.96) * 100);
       root.innerHTML = `
@@ -345,6 +374,20 @@
       aplicarEstadoOverlay(ov);
       render();
     };
+    const btnCopyLogs = document.getElementById('btn-copy-logs');
+    if (btnCopyLogs) btnCopyLogs.onclick = () => {
+      navigator.clipboard?.writeText(state.logs.linhas.join('\n')).catch(() => {});
+      btnCopyLogs.textContent = 'Copiado!';
+      setTimeout(() => { btnCopyLogs.textContent = 'Copiar Logs'; }, 1500);
+    };
+    const btnOpenLogDir = document.getElementById('btn-open-log-dir');
+    if (btnOpenLogDir) btnOpenLogDir.onclick = () => logsBridge.abrirPasta();
+    const btnClearLogs = document.getElementById('btn-clear-logs');
+    if (btnClearLogs) btnClearLogs.onclick = async () => {
+      const r = await logsBridge.limpar();
+      state.logs = { ...state.logs, ...(r || { linhas: [] }) };
+      render();
+    };
   }
 
   document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
@@ -393,9 +436,16 @@
     render();
   });
 
-  Promise.all([overlayBridge.obterEstado(), contaBridge.obter()]).then(([ov, c]) => {
+  logsBridge.aoLog((linha) => {
+    state.logs.linhas.push(linha);
+    if (state.logs.linhas.length > 300) state.logs.linhas.shift();
+    if (state.tab === 'logs') render();
+  });
+
+  Promise.all([overlayBridge.obterEstado(), contaBridge.obter(), logsBridge.obter()]).then(([ov, c, lg]) => {
     aplicarEstadoOverlay(ov);
     aplicarEstadoConta(c);
+    if (lg) state.logs = lg;
     render();
   });
 

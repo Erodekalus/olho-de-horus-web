@@ -1,9 +1,10 @@
 'use strict';
 
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const contaGggMod = require('./core/conta-ggg.js');
+const loggerMod = require('./core/logger.js');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
@@ -134,6 +135,18 @@ function iniciar() {
       return { ...estadoOverlay };
     });
 
+    const logger = loggerMod.criar({
+      pastaDados: PASTA_DADOS,
+      onLog: (linha) => {
+        if (win && !win.isDestroyed()) win.webContents.send('logs:novo', linha);
+      },
+    });
+    logger.info('APP', `Olho de Horus v${app.getVersion()} iniciado`);
+
+    ipcMain.handle('logs:obter', () => ({ linhas: logger.obter(), caminho: logger.caminho() }));
+    ipcMain.handle('logs:limpar', () => { logger.limpar(); return { linhas: [], caminho: logger.caminho() }; });
+    ipcMain.handle('logs:abrir-pasta', () => shell.showItemInFolder(logger.caminho()));
+
     // ---------- Etapa 2: Conta GGG & Listagem de Personagens ----------
     const contaGgg = contaGggMod.criar({
       pastaDados: PASTA_DADOS,
@@ -141,6 +154,7 @@ function iniciar() {
       fetchFn: (...args) => net.fetch(...args),
       BrowserWindow,
       session,
+      logger,
     });
 
     const estadoConta = {
