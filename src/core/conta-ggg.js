@@ -188,7 +188,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     } catch {}
   }
 
-  function garantirApiWin(urlDestino = `${BASE}/my-account`) {
+  function garantirApiWin(urlDestino = `${BASE}/`) {
     return new Promise((resolve, reject) => {
       if (!BrowserWindow) {
         reject(new Error('BrowserWindow indisponível.'));
@@ -197,7 +197,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       if (apiWin && !apiWin.isDestroyed()) {
         const u = apiWin.webContents.getURL() || '';
         const t = apiWin.webContents.getTitle() || '';
-        if (u.startsWith(BASE) && !u.includes('/login') && !/just a moment/i.test(t) && urlDestino === `${BASE}/my-account`) {
+        if (u.startsWith(BASE) && !u.includes('/login') && !/just a moment/i.test(t) && urlDestino === `${BASE}/`) {
           resolve(apiWin);
           return;
         }
@@ -257,8 +257,9 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
             headers: { 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' }
           });
           const retryAfter = r.headers.get('retry-after');
+          const rlState = r.headers.get('x-rate-limit-account-state') || r.headers.get('x-rate-limit-ip-state') || '';
           const text = await r.text();
-          return { status: r.status, ok: r.ok, retryAfter, text };
+          return { status: r.status, ok: r.ok, retryAfter, rlState, text };
         })()
       `);
     }
@@ -266,7 +267,13 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     const r = await fetchFn(`${BASE}${caminho}`, {
       headers: { Accept: 'application/json', Cookie: `POESESSID=${sid}` },
     });
-    return { status: r.status, ok: r.ok, retryAfter: r.headers.get('retry-after'), text: await r.text() };
+    return {
+      status: r.status,
+      ok: r.ok,
+      retryAfter: r.headers.get('retry-after'),
+      rlState: r.headers.get('x-rate-limit-account-state') || '',
+      text: await r.text(),
+    };
   }
 
   function normalizarAccountHash(acc) {
@@ -303,12 +310,14 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       return { chars: cache.chars, accountName: cache.accountName, diag: ['Usando cache local (< 10 min) para evitar rate limit.'] };
     }
 
-    if (Date.now() < bloqueadoAte) {
-      const seg = Math.ceil((bloqueadoAte - Date.now()) / 1000);
+    const meta = lerMeta();
+    const ate = Math.max(bloqueadoAte, meta.bloqueadoAte || 0);
+    if (Date.now() < ate) {
+      const seg = Math.ceil((ate - Date.now()) / 1000);
       if (cache) {
         return { chars: cache.chars, accountName: cache.accountName, diag: [`Rate limit GGG ativo (${seg}s). Exibindo lista em cache.`] };
       }
-      throw new Error(`Limite de requisições da GGG atingido (HTTP 429). Aguarde ${seg}s antes de clicar em Atualizar lista.`);
+      throw new Error(`Limite de requisições da GGG ativo (HTTP 429). Aguarde ${seg}s sem clicar para liberar.`);
     }
 
     const diag = [];
@@ -334,12 +343,13 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       }
 
       if (r.status === 429) {
-        const waitSec = Math.max(15, parseInt(r.retryAfter || '45', 10) || 45);
+        const waitSec = Math.max(30, parseInt(r.retryAfter || '60', 10) || 60);
         bloqueadoAte = Date.now() + waitSec * 1000;
+        salvarMeta({ bloqueadoAte });
         if (cache) {
           return { chars: cache.chars, accountName: cache.accountName, diag: [`HTTP 429 — aguarde ${waitSec}s. Exibindo cache.`] };
         }
-        throw new Error(`Limite de requisições da GGG atingido (HTTP 429). Aguarde ${waitSec} segundos e tente novamente.`);
+        throw new Error(`Limite de requisições da GGG atingido (HTTP 429). Aguarde ${waitSec}s sem tentar novamente. (${r.rlState || rota})`);
       }
 
       if (r.ok) {
@@ -350,9 +360,9 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
           salvarCacheChars(ordenados, accountHash);
           return { chars: ordenados, accountName: accountHash, diag };
         }
-        diag.push(`${rota}: ${res && res.error ? res.error.message : '0 chars'}`);
+        diag.push(`${rota}: ${res && res.error ? res.error.message : `0 chars (${String(r.text).slice(0, 100)})`}`);
       } else {
-        diag.push(`${rota}: HTTP ${r.status}`);
+        diag.push(`${rota}: HTTP ${r.status} (${String(r.text || '').replace(/<[^>]+>/g, ' ').trim().slice(0, 100)})`);
       }
     }
 
