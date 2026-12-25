@@ -4,12 +4,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const UA = `OlhoDeHorus/${require('../../package.json').version}`;
 const BASE = 'https://www.pathofexile.com';
 
 function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
   const arqSessao = path.join(pastaDados, 'ggg-sessao.bin');
   let sessaoId = null;
+
+  function getPartition() {
+    return session ? session.fromPartition('persist:ggg') : null;
+  }
 
   function carregarSessao() {
     if (sessaoId) return sessaoId;
@@ -48,10 +51,10 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
   async function desconectar() {
     salvarSessao(null);
-    if (session) {
+    const part = getPartition();
+    if (part) {
       try {
-        const s = session.fromPartition('persist:ggg');
-        await s.clearStorageData({ storages: ['cookies'] });
+        await part.clearStorageData({ storages: ['cookies'] });
       } catch {}
     }
     return { conectado: false };
@@ -59,14 +62,14 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
   function abrirLogin() {
     return new Promise((resolve) => {
-      if (!BrowserWindow || !session) {
+      const part = getPartition();
+      if (!BrowserWindow || !part) {
         resolve({ ok: false, erro: 'Janela de login indisponível.' });
         return;
       }
-      const part = session.fromPartition('persist:ggg');
       const win = new BrowserWindow({
-        width: 520,
-        height: 680,
+        width: 540,
+        height: 700,
         title: 'Entrar no Path of Exile (Oficial)',
         autoHideMenuBar: true,
         webPreferences: {
@@ -86,7 +89,9 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
       const checarCookie = async () => {
         try {
-          const cookies = await part.cookies.get({ domain: 'pathofexile.com', name: 'POESESSID' });
+          const urlAtual = win.webContents.getURL() || '';
+          if (!urlAtual.startsWith(BASE) || urlAtual.includes('/login')) return;
+          const cookies = await part.cookies.get({ url: BASE, name: 'POESESSID' });
           const c = cookies && cookies.find((x) => x.value);
           if (c && c.value) {
             salvarSessao(c.value);
@@ -97,9 +102,35 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
 
       win.webContents.on('did-navigate', checarCookie);
       win.webContents.on('did-finish-load', checarCookie);
-      win.on('closed', () => finalizar({ ok: !!carregarSessao(), conectado: !!carregarSessao(), cancelado: !carregarSessao() }));
+      win.on('closed', async () => {
+        try {
+          const cookies = await part.cookies.get({ url: BASE, name: 'POESESSID' });
+          const c = cookies && cookies.find((x) => x.value);
+          if (c && c.value) salvarSessao(c.value);
+        } catch {}
+        const ok = !!carregarSessao();
+        finalizar({ ok, conectado: ok, cancelado: !ok });
+      });
       win.loadURL(`${BASE}/login`);
     });
+  }
+
+  async function garantirCookieNaParticao(part, sid) {
+    if (!part || !sid) return;
+    try {
+      const cookies = await part.cookies.get({ url: BASE, name: 'POESESSID' });
+      if (!cookies || !cookies.some((x) => x.value === sid)) {
+        await part.cookies.set({
+          url: BASE,
+          name: 'POESESSID',
+          value: sid,
+          domain: '.pathofexile.com',
+          path: '/',
+          secure: true,
+          httpOnly: true,
+        });
+      }
+    } catch {}
   }
 
   async function apiGet(caminho) {
@@ -109,19 +140,55 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       e.semSessao = true;
       throw e;
     }
-    const r = await fetchFn(`${BASE}${caminho}`, {
-      headers: {
-        'User-Agent': UA,
-        Accept: 'application/json',
-        Cookie: `POESESSID=${sid}`,
-      },
-    });
-    if (r.status === 401 || r.status === 403) {
-      const e = new Error('Sessão da GGG expirada. Reconecte sua conta.');
+
+    const part = getPartition();
+    await garantirCookieNaParticao(part, sid);
+
+    // Usar part.fetch mantém os cookies de sessão (POESESSID + cf_clearance) e o User-Agent real do navegador
+    const usarPartFetch = part && typeof part.fetch === 'function';
+    const r = usarPartFetch
+      ? await part.fetch(`${BASE}${caminho}`, {
+          credentials: 'include',
+          headers: {
+            Accept: 'application/json, text/plain, */*',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+        })
+      : await fetchFn(`${BASE}${caminho}`, {
+          headers: {
+            Accept: 'application/json',
+            Cookie: `POESESSID=${sid}`,
+          },
+        });
+
+    if (r.status === 401) {
+      const e = new Error('Sessão da GGG expirada (HTTP 401). Reconecte sua conta.');
+      e.expirada = true;
+      throw e;
+    }
+    if (r.status === 403) {
+      const cf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('cf-mitigated') : null;
+      const e = new Error(
+        cf
+          ? 'Bloqueio do Cloudflare (HTTP 403). Desconecte e faça login novamente na janela oficial.'
+          : 'Acesso negado pela API GGG (HTTP 403). Desconecte e reconecte sua conta.'
+      );
       e.expirada = true;
       throw e;
     }
     if (!r.ok) throw new Error(`Erro da API GGG (HTTP ${r.status})`);
+
+    const ct = (r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-type') : '') || '';
+    if (!ct.includes('json')) {
+      const txt = await r.text();
+      try {
+        return JSON.parse(txt);
+      } catch {
+        const e = new Error('Resposta inesperada do pathofexile.com (não-JSON). Tente reconectar.');
+        e.expirada = true;
+        throw e;
+      }
+    }
     return r.json();
   }
 
