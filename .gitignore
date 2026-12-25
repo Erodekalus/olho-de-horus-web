@@ -1,0 +1,4 @@
+node_modules/
+pronto/
+*.log
+*.tmp

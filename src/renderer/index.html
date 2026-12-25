@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Olho de Horus · PoE2 Assist</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="overlay-shell" class="app-shell">
+    <!-- Sidebar Esquerda (estilo Zyraan) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <img class="brand-logo" src="logo.png" alt="Olho de Horus" />
+        <div class="brand-text">
+          <div class="brand-name">Olho de Horus</div>
+          <div class="brand-sub" id="ver-label">PoE2 Assist · v0.1.0</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-tab="inicio">
+          <span class="nav-ico">🌀</span><span class="nav-lbl">Início</span>
+        </button>
+
+        <div class="nav-group">CONTA GGG</div>
+        <button class="nav-item" data-tab="conta">
+          <span class="nav-ico">👤</span><span class="nav-lbl">Minha Conta</span>
+        </button>
+        <button class="nav-item" data-tab="personagem">
+          <span class="nav-ico">⚔️</span><span class="nav-lbl">Personagem</span>
+        </button>
+        <button class="nav-item" data-tab="baus">
+          <span class="nav-ico">📦</span><span class="nav-lbl">Baús (Stash)</span>
+        </button>
+
+        <div class="nav-group">FERRAMENTAS</div>
+        <button class="nav-item" data-tab="habilidades">
+          <span class="nav-ico">💎</span><span class="nav-lbl">Habilidades</span>
+        </button>
+        <button class="nav-item" data-tab="passivas">
+          <span class="nav-ico">🌿</span><span class="nav-lbl">Árvore Passiva</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="nav-item" data-tab="config">
+          <span class="nav-ico">⚙️</span><span class="nav-lbl">Configurações</span>
+        </button>
+        <button id="btn-collapse" class="nav-item">
+          <span class="nav-ico">◧</span><span class="nav-lbl">Recolher menu</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Coluna Principal -->
+    <div class="main-col">
+      <!-- Topbar arrastável -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="status-pill">
+            <span class="dot red" id="ggg-dot"></span>
+            <span id="ggg-status-txt">GGG desconectada</span>
+          </div>
+          <div class="lang-pill">Conta: <b>PT-BR</b></div>
+        </div>
+
+        <div class="search-box">
+          <span class="search-ico">🔍</span>
+          <input id="search-input" type="text" placeholder="Procurar personagem, item ou tela" />
+          <kbd>Ctrl K</kbd>
+        </div>
+
+        <div class="topbar-right">
+          <button id="btn-click-mode" class="pill-btn" title="Travar/Destravar Cliques (F9)">
+            🔓 Interativo
+          </button>
+          <button id="btn-hide" class="icon-btn" title="Ocultar Overlay (F8)">—</button>
+        </div>
+      </header>
+
+      <!-- Área de conteúdo -->
+      <main id="conteudo" class="workspace"></main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+{
+  "name": "olho-de-horus",
+  "productName": "Olho de Horus",
+  "version": "0.1.0",
+  "description": "Olho de Horus — Assistente Overlay e Buscador de Conta GGG para Path of Exile 2",
+  "main": "src/main.js",
+  "author": "Erodekalus",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "instalador": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "erodekalus.olhodehorus",
+    "productName": "Olho de Horus",
+    "asar": true,
+    "files": [
+      "package.json",
+      "src/**/*",
+      "icone/**/*"
+    ],
+    "directories": {
+      "output": "pronto"
+    },
+    "win": {
+      "icon": "icone/olho.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "portable": {
+      "artifactName": "Olho-de-Horus-Portatil.exe"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Olho-de-Horus-Instalador.exe"
+    }
+  }
+}
