@@ -165,7 +165,11 @@
                   `;
                 }).join('')}
               </div>
-            ` : '<p class="page-sub">Nenhum personagem encontrado para esse filtro.</p>'}
+            ` : `
+              <p class="page-sub">Nenhum personagem retornado pela API GGG.</p>
+              ${c.accountName ? `<p class="page-sub" style="margin-top:6px">Conta detectada: <b>${esc(c.accountName)}</b></p>` : ''}
+              ${(c.diag && c.diag.length) ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);line-height:1.5">${c.diag.map((d) => `<div>• ${esc(d)}</div>`).join('')}</div>` : ''}
+            `}
           </div>
         `}
       `;

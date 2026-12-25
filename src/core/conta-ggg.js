@@ -133,7 +133,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     } catch {}
   }
 
-  async function apiGet(caminho) {
+  async function rawGet(caminho, accept = 'application/json, text/plain, */*') {
     const sid = carregarSessao();
     if (!sid) {
       const e = new Error('Conta GGG não conectada.');
@@ -144,19 +144,18 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
     const part = getPartition();
     await garantirCookieNaParticao(part, sid);
 
-    // Usar part.fetch mantém os cookies de sessão (POESESSID + cf_clearance) e o User-Agent real do navegador
     const usarPartFetch = part && typeof part.fetch === 'function';
     const r = usarPartFetch
       ? await part.fetch(`${BASE}${caminho}`, {
           credentials: 'include',
           headers: {
-            Accept: 'application/json, text/plain, */*',
+            Accept: accept,
             'X-Requested-With': 'XMLHttpRequest',
           },
         })
       : await fetchFn(`${BASE}${caminho}`, {
           headers: {
-            Accept: 'application/json',
+            Accept: accept,
             Cookie: `POESESSID=${sid}`,
           },
         });
@@ -176,32 +175,90 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session }) {
       e.expirada = true;
       throw e;
     }
-    if (!r.ok) throw new Error(`Erro da API GGG (HTTP ${r.status})`);
+    return r;
+  }
 
-    const ct = (r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-type') : '') || '';
-    if (!ct.includes('json')) {
-      const txt = await r.text();
-      try {
-        return JSON.parse(txt);
-      } catch {
-        const e = new Error('Resposta inesperada do pathofexile.com (não-JSON). Tente reconectar.');
-        e.expirada = true;
-        throw e;
-      }
+  async function apiGet(caminho) {
+    const r = await rawGet(caminho);
+    if (!r.ok) throw new Error(`Erro da API GGG (HTTP ${r.status})`);
+    const txt = await r.text();
+    try {
+      return JSON.parse(txt);
+    } catch {
+      const e = new Error('Resposta inesperada do pathofexile.com (não-JSON). Tente reconectar.');
+      e.expirada = true;
+      throw e;
     }
-    return r.json();
+  }
+
+  async function obterNomeConta() {
+    try {
+      const r = await rawGet('/my-account', 'text/html');
+      if (r.ok) {
+        const html = await r.text();
+        const m1 = html.match(/\/account\/view-profile\/([^"/?#<]+)/);
+        if (m1 && m1[1]) return decodeURIComponent(m1[1]);
+        const m2 = html.match(/"name"\s*:\s*"([^"]+)"/);
+        if (m2 && m2[1]) return m2[1];
+      }
+    } catch {}
+    return null;
+  }
+
+  function extrairLista(res) {
+    if (Array.isArray(res)) return res;
+    if (res && Array.isArray(res.characters)) return res.characters;
+    return null;
   }
 
   async function listarPersonagens() {
-    let lista;
-    try {
-      lista = await apiGet('/character-window/get-characters?realm=poe2');
-    } catch (e) {
-      if (e.semSessao || e.expirada) throw e;
-      lista = await apiGet('/character-window/get-characters');
+    const diag = [];
+    const rotas = [
+      '/character-window/get-characters?realm=poe2',
+      '/character-window/get-characters',
+    ];
+
+    for (const rota of rotas) {
+      try {
+        const res = await apiGet(rota);
+        const lista = extrairLista(res);
+        if (lista && lista.length) {
+          return { chars: lista.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName: null, diag };
+        }
+        if (res && res.error) {
+          diag.push(`${rota}: ${res.error.message || JSON.stringify(res.error)}`);
+        } else {
+          diag.push(`${rota}: vazio (${Array.isArray(res) ? '0' : typeof res})`);
+        }
+      } catch (e) {
+        if (e.semSessao || e.expirada) throw e;
+        diag.push(`${rota}: ${e.message}`);
+      }
     }
-    if (!Array.isArray(lista)) return [];
-    return lista.sort((a, b) => (b.level || 0) - (a.level || 0));
+
+    // Se ambas vieram vazias, tenta descobrir o accountName no /my-account e consultar explicitamente
+    const accountName = await obterNomeConta();
+    if (accountName) {
+      const q = encodeURIComponent(accountName);
+      for (const rota of [
+        `/character-window/get-characters?accountName=${q}&realm=poe2`,
+        `/character-window/get-characters?accountName=${q}`,
+      ]) {
+        try {
+          const res = await apiGet(rota);
+          const lista = extrairLista(res);
+          if (lista && lista.length) {
+            return { chars: lista.sort((a, b) => (b.level || 0) - (a.level || 0)), accountName, diag };
+          }
+          diag.push(`${rota}: ${res && res.error ? res.error.message : '0 chars'}`);
+        } catch (e) {
+          if (e.semSessao || e.expirada) throw e;
+          diag.push(`${rota}: ${e.message}`);
+        }
+      }
+    }
+
+    return { chars: [], accountName, diag };
   }
 
   return {

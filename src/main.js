@@ -147,6 +147,8 @@ function iniciar() {
       conectado: contaGgg.estaConectado(),
       carregando: false,
       erro: null,
+      accountName: null,
+      diag: [],
       chars: [],
       selecionado: null,
     };
@@ -160,6 +162,8 @@ function iniciar() {
     async function atualizarPersonagens() {
       if (!contaGgg.estaConectado()) {
         estadoConta.conectado = false;
+        estadoConta.accountName = null;
+        estadoConta.diag = [];
         estadoConta.chars = [];
         estadoConta.selecionado = null;
         enviarConta();
@@ -169,8 +173,11 @@ function iniciar() {
       estadoConta.erro = null;
       enviarConta();
       try {
-        const lista = await contaGgg.listarPersonagens();
+        const res = await contaGgg.listarPersonagens();
+        const lista = Array.isArray(res) ? res : (res.chars || []);
         estadoConta.conectado = true;
+        estadoConta.accountName = res.accountName || estadoConta.accountName;
+        estadoConta.diag = res.diag || [];
         estadoConta.chars = lista;
         if (lista.length && (!estadoConta.selecionado || !lista.some((c) => c.name === estadoConta.selecionado))) {
           estadoConta.selecionado = lista[0].name;
