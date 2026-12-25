@@ -211,7 +211,7 @@ function iniciar() {
     ipcMain.handle('conta:conectar', async () => {
       const r = await contaGgg.abrirLogin();
       if (r && r.conectado) {
-        return atualizarPersonagens(true);
+        return atualizarPersonagens(!(r.chars && r.chars.length));
       }
       return { ...estadoConta, erro: r && r.erro ? r.erro : null };
     });
