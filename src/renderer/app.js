@@ -23,6 +23,16 @@
     abrirPasta: () => {},
     aoLog: () => {},
   };
+  const capturaBridge = window.horusCaptura || {
+    obter: () => Promise.resolve({ pastaCapturas: '', tags: ['Combate', 'Inventário', 'Baú', 'Habilidades', 'Árvore Passiva', 'Mapa / Atlas', 'Trade / Loja', 'Outro'], total: 0, capturas: [], ativoAuto: false, intervaloSeg: 15, tagAtual: 'Combate', eventoAtual: null, clientTxt: null }),
+    capturar: () => Promise.resolve({ total: 0, capturas: [] }),
+    alternarAuto: () => Promise.resolve({ ativoAuto: false }),
+    definirTag: (t) => Promise.resolve({ tagAtual: t }),
+    remover: () => Promise.resolve({}),
+    limpar: () => Promise.resolve({ total: 0, capturas: [] }),
+    abrirPasta: () => {},
+    aoAtualizar: () => {},
+  };
 
   const state = {
     tab: 'inicio',
@@ -34,7 +44,7 @@
     stashMinIlvl: '',
     stashItemFocado: null,
     stashRegexRes: null,
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.0.0' },
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.1.0' },
     conta: {
       conectado: false,
       carregando: false,
@@ -51,6 +61,7 @@
       stash: { abaAtiva: 'geral', abas: [], totalItens: 0 },
     },
     logs: { linhas: [], caminho: '' },
+    captura: { pastaCapturas: '', tags: ['Combate', 'Inventário', 'Baú', 'Habilidades', 'Árvore Passiva', 'Mapa / Atlas', 'Trade / Loja', 'Outro'], total: 0, capturas: [], ativoAuto: false, intervaloSeg: 15, tagAtual: 'Combate', eventoAtual: null, clientTxt: null },
   };
 
   function aplicarEstadoOverlay(ov) {
@@ -597,6 +608,66 @@
       return;
     }
 
+    if (state.tab === 'capturas') {
+      const cap = state.captura || { tags: [], capturas: [], total: 0 };
+      const tags = cap.tags && cap.tags.length ? cap.tags : ['Combate', 'Inventário', 'Baú', 'Habilidades', 'Árvore Passiva', 'Mapa / Atlas', 'Trade / Loja', 'Outro'];
+      root.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Capturas do Jogo (Base Fase 2)</h1>
+            <p class="page-sub">${cap.total || 0} captura(s) salvas com metadados em <code>dataset-fase2.json</code> · Atalho global: <b>F10</b></p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="btn-cap-agora" class="btn-gold-solid">📸 Capturar agora (F10)</button>
+            <button id="btn-cap-auto" class="${cap.ativoAuto ? 'pill-btn locked' : 'btn-outline'}">${cap.ativoAuto ? `🟢 Gravando (${cap.intervaloSeg || 15}s)` : '⏱ Ativar contínuo'}</button>
+            <button id="btn-cap-pasta" class="btn-outline">Abrir pasta</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">CONFIGURAÇÃO DA CAPTURA & EVENTOS DO JOGO (CLIENT.TXT)</div>
+          <div class="import-row" style="flex-wrap:wrap">
+            <select id="select-cap-tag" class="text-input" style="max-width:170px">
+              ${tags.map((t) => `<option value="${esc(t)}" ${cap.tagAtual === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+            <select id="select-cap-int" class="text-input" style="max-width:130px">
+              ${[5, 10, 15, 30, 60].map((s) => `<option value="${s}" ${Number(cap.intervaloSeg || 15) === s ? 'selected' : ''}>A cada ${s}s</option>`).join('')}
+            </select>
+            <input id="input-cap-nota" class="text-input" type="text" placeholder="Nota opcional (ex.: Boss Ato 2, Tela de Craft, Baú de Waystones)..." />
+            ${cap.total ? `<button id="btn-cap-limpar" class="btn-outline">Limpar tudo</button>` : ''}
+          </div>
+          <div style="display:flex;gap:14px;margin-top:8px;font-size:11px;color:var(--muted);flex-wrap:wrap">
+            <span>Client.txt PoE 2: <b style="color:${cap.clientTxt ? 'var(--green)' : 'var(--muted)'}">${cap.clientTxt ? 'Detectado automaticamente' : 'Não detectado'}</b></span>
+            ${cap.eventoAtual ? `<span>Último evento: <b style="color:var(--gold)">${esc(cap.eventoAtual)}</b></span>` : ''}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">GALERIA DE CAPTURAS SALVAS (${(cap.capturas || []).length})</div>
+          ${(cap.capturas || []).length ? `
+            <div class="cap-grid">
+              ${cap.capturas.map((item) => `
+                <div class="cap-card">
+                  ${item.preview ? `<img class="cap-thumb" src="${item.preview}" alt="${esc(item.tag)}" />` : `<div class="cap-thumb cap-empty">Sem prévia</div>`}
+                  <div class="cap-info">
+                    <div class="cap-top">
+                      <span class="char-badge">${esc(item.tag)}</span>
+                      <button class="btn-outline cap-del" data-del-cap="${esc(item.id)}" title="Excluir captura">✕</button>
+                    </div>
+                    <div class="cap-meta">${new Date(item.criadoEm).toLocaleTimeString('pt-BR')} · ${esc(item.evento || 'manual')}</div>
+                    ${item.area ? `<div class="cap-meta">Área: ${esc(item.area)}</div>` : ''}
+                    ${item.nota ? `<div class="cap-meta">${esc(item.nota)}</div>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<p class="page-sub">Nenhuma captura ainda. Aperte <b>F10</b> dentro do Path of Exile 2 ou ative <b>Ativar contínuo</b> para registrar telas e eventos automaticamente como base para a Fase 2.</p>`}
+        </div>
+      `;
+      bindEvents();
+      return;
+    }
+
     if (state.tab === 'logs') {
       root.innerHTML = `
         <div class="page-header">
@@ -962,6 +1033,61 @@
       state.logs = { ...state.logs, ...(r || { linhas: [] }) };
       render();
     };
+
+    // Eventos da aba Capturas (Fase 2)
+    const btnCapAgora = document.getElementById('btn-cap-agora');
+    if (btnCapAgora) btnCapAgora.onclick = async () => {
+      const tag = document.getElementById('select-cap-tag')?.value || state.captura.tagAtual;
+      const nota = document.getElementById('input-cap-nota')?.value || '';
+      btnCapAgora.disabled = true;
+      btnCapAgora.textContent = 'Capturando…';
+      const res = await capturaBridge.capturar({ tag, nota, evento: 'manual' });
+      if (res) state.captura = { ...state.captura, ...res };
+      render();
+    };
+
+    const btnCapAuto = document.getElementById('btn-cap-auto');
+    if (btnCapAuto) btnCapAuto.onclick = async () => {
+      const intervalo = Number(document.getElementById('select-cap-int')?.value || state.captura.intervaloSeg || 15);
+      const res = await capturaBridge.alternarAuto(!state.captura.ativoAuto, intervalo);
+      if (res) state.captura = { ...state.captura, ...res };
+      render();
+    };
+
+    const selCapTag = document.getElementById('select-cap-tag');
+    if (selCapTag) selCapTag.onchange = async (e) => {
+      const res = await capturaBridge.definirTag(e.target.value);
+      if (res) state.captura = { ...state.captura, ...res };
+    };
+
+    const selCapInt = document.getElementById('select-cap-int');
+    if (selCapInt) selCapInt.onchange = async (e) => {
+      const seg = Number(e.target.value) || 15;
+      state.captura.intervaloSeg = seg;
+      if (state.captura.ativoAuto) {
+        const res = await capturaBridge.alternarAuto(true, seg);
+        if (res) state.captura = { ...state.captura, ...res };
+        render();
+      }
+    };
+
+    const btnCapPasta = document.getElementById('btn-cap-pasta');
+    if (btnCapPasta) btnCapPasta.onclick = () => capturaBridge.abrirPasta();
+
+    const btnCapLimpar = document.getElementById('btn-cap-limpar');
+    if (btnCapLimpar) btnCapLimpar.onclick = async () => {
+      const res = await capturaBridge.limpar();
+      if (res) state.captura = { ...state.captura, ...res };
+      render();
+    };
+
+    document.querySelectorAll('[data-del-cap]').forEach((el) => {
+      el.onclick = async () => {
+        const res = await capturaBridge.remover(el.dataset.delCap);
+        if (res) state.captura = { ...state.captura, ...res };
+        render();
+      };
+    });
   }
 
   document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
@@ -1016,10 +1142,16 @@
     if (state.tab === 'logs') render();
   });
 
-  Promise.all([overlayBridge.obterEstado(), contaBridge.obter(), logsBridge.obter()]).then(([ov, c, lg]) => {
+  capturaBridge.aoAtualizar((cap) => {
+    if (cap) state.captura = { ...state.captura, ...cap };
+    if (state.tab === 'capturas') render();
+  });
+
+  Promise.all([overlayBridge.obterEstado(), contaBridge.obter(), logsBridge.obter(), capturaBridge.obter()]).then(([ov, c, lg, cap]) => {
     aplicarEstadoOverlay(ov);
     aplicarEstadoConta(c);
     if (lg) state.logs = lg;
+    if (cap) state.captura = { ...state.captura, ...cap };
     render();
   });
 

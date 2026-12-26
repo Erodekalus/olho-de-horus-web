@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell, clipboard } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell, clipboard, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const contaGggMod = require('./core/conta-ggg.js');
@@ -9,6 +9,7 @@ const pob2Mod = require('./core/pob2-parser.js');
 const clipMod = require('./core/item-clipboard.js');
 const oauthMod = require('./core/oauth-ggg.js');
 const stashMod = require('./core/stash-manager.js');
+const capturaMod = require('./core/captura-jogo.js');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
@@ -556,6 +557,130 @@ function iniciar() {
       estadoConta.oauth = oauthGgg.desconectar();
       enviarConta();
       return { ...estadoConta };
+    });
+
+    // ---------- Fase 2: Captura de Tela do Jogo + Eventos Client.txt ----------
+    const capturaJogo = capturaMod.criar({
+      pastaDados: PASTA_DADOS,
+      desktopCapturer,
+      logger,
+    });
+
+    const cfgCaptura = {
+      ativoAuto: false,
+      intervaloSeg: 15,
+      tagAtual: 'Combate',
+      eventoAtual: null,
+      areaAtual: null,
+      clientTxt: capturaMod.detectarClientTxt(),
+    };
+    let timerCapturaAuto = null;
+    let timerClientTxt = null;
+    let clientTxtPos = 0;
+
+    function estadoCapturaAtual() {
+      return capturaJogo.obterEstado(cfgCaptura);
+    }
+
+    function enviarCaptura() {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('captura:atualizada', estadoCapturaAtual());
+      }
+    }
+
+    async function executarCaptura({ tag, nota, evento = 'manual' } = {}) {
+      try {
+        await capturaJogo.capturarAgora({
+          tag: tag || cfgCaptura.tagAtual,
+          nota: nota || '',
+          personagem: estadoConta.selecionado || null,
+          area: cfgCaptura.areaAtual || null,
+          evento,
+        });
+        enviarCaptura();
+      } catch (e) {
+        logger.erro('CAPTURA', 'Erro ao capturar tela do jogo', e.message);
+      }
+      return estadoCapturaAtual();
+    }
+
+    function definirCapturaAuto(ativo, intervaloSeg) {
+      cfgCaptura.ativoAuto = Boolean(ativo);
+      if (intervaloSeg) cfgCaptura.intervaloSeg = Math.max(5, Math.min(300, Number(intervaloSeg) || 15));
+      if (timerCapturaAuto) {
+        clearInterval(timerCapturaAuto);
+        timerCapturaAuto = null;
+      }
+      if (cfgCaptura.ativoAuto) {
+        logger.info('CAPTURA', `Captura contínua ativada a cada ${cfgCaptura.intervaloSeg}s`);
+        timerCapturaAuto = setInterval(() => {
+          executarCaptura({ evento: 'automatico' });
+        }, cfgCaptura.intervaloSeg * 1000);
+      } else {
+        logger.info('CAPTURA', 'Captura contínua desativada');
+      }
+      enviarCaptura();
+      return estadoCapturaAtual();
+    }
+
+    // Monitora Client.txt do PoE 2 se encontrado (detecta mudança de área, level up, morte, trade)
+    if (cfgCaptura.clientTxt) {
+      try {
+        clientTxtPos = fs.statSync(cfgCaptura.clientTxt).size;
+        logger.info('CAPTURA', `Client.txt do PoE 2 detectado: ${cfgCaptura.clientTxt}`);
+        timerClientTxt = setInterval(() => {
+          try {
+            const st = fs.statSync(cfgCaptura.clientTxt);
+            if (st.size <= clientTxtPos) return;
+            const fd = fs.openSync(cfgCaptura.clientTxt, 'r');
+            const len = Math.min(65536, st.size - clientTxtPos);
+            const buf = Buffer.alloc(len);
+            fs.readSync(fd, buf, 0, len, clientTxtPos);
+            fs.closeSync(fd);
+            clientTxtPos = st.size;
+
+            const linhas = buf.toString('utf8').split(/\r?\n/);
+            for (const l of linhas) {
+              const ev = capturaMod.parsearEventoClientTxt(l);
+              if (!ev) continue;
+              cfgCaptura.eventoAtual = ev.resumo;
+              if (ev.area) cfgCaptura.areaAtual = ev.area;
+              logger.info('EVENTO', ev.resumo);
+              if (cfgCaptura.ativoAuto && (ev.tipo === 'area' || ev.tipo === 'level_up' || ev.tipo === 'morte')) {
+                executarCaptura({ tag: ev.tipo === 'area' ? 'Mapa / Atlas' : cfgCaptura.tagAtual, nota: ev.resumo, evento: ev.tipo });
+              } else {
+                enviarCaptura();
+              }
+            }
+          } catch {}
+        }, 2500);
+      } catch {}
+    }
+
+    globalShortcut.register('F10', () => executarCaptura({ evento: 'atalho-F10' }));
+
+    ipcMain.handle('captura:obter', () => estadoCapturaAtual());
+    ipcMain.handle('captura:agora', (_e, opts) => executarCaptura(opts || {}));
+    ipcMain.handle('captura:auto', (_e, ativo, intervaloSeg) => definirCapturaAuto(ativo, intervaloSeg));
+    ipcMain.handle('captura:tag', (_e, tag) => {
+      cfgCaptura.tagAtual = String(tag || 'Combate');
+      enviarCaptura();
+      return estadoCapturaAtual();
+    });
+    ipcMain.handle('captura:remover', (_e, id) => {
+      capturaJogo.removerCaptura(id);
+      enviarCaptura();
+      return estadoCapturaAtual();
+    });
+    ipcMain.handle('captura:limpar', () => {
+      capturaJogo.limparTodas();
+      enviarCaptura();
+      return estadoCapturaAtual();
+    });
+    ipcMain.handle('captura:abrir-pasta', () => {
+      const p = capturaJogo.pastaCapturas();
+      fs.mkdirSync(p, { recursive: true });
+      shell.openPath(p);
     });
 
     if (contaGgg.estaConectado()) {

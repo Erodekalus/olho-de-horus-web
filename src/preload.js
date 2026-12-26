@@ -44,3 +44,14 @@ contextBridge.exposeInMainWorld('horusLogs', {
   abrirPasta: () => ipcRenderer.invoke('logs:abrir-pasta'),
   aoLog: (cb) => ipcRenderer.on('logs:novo', (_e, linha) => cb(linha)),
 });
+
+contextBridge.exposeInMainWorld('horusCaptura', {
+  obter: () => ipcRenderer.invoke('captura:obter'),
+  capturar: (opts) => ipcRenderer.invoke('captura:agora', opts),
+  alternarAuto: (ativo, intervaloSeg) => ipcRenderer.invoke('captura:auto', ativo, intervaloSeg),
+  definirTag: (tag) => ipcRenderer.invoke('captura:tag', tag),
+  remover: (id) => ipcRenderer.invoke('captura:remover', id),
+  limpar: () => ipcRenderer.invoke('captura:limpar'),
+  abrirPasta: () => ipcRenderer.invoke('captura:abrir-pasta'),
+  aoAtualizar: (cb) => ipcRenderer.on('captura:atualizada', (_e, dados) => cb(dados)),
+});

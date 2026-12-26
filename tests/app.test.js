@@ -271,6 +271,30 @@ test('stash-manager gera regex compacta para busca no Baú do PoE 2', () => {
   assert.equal(typeof r.excedeLimitePoe2, 'boolean');
 });
 
+test('captura-jogo parseia eventos do Client.txt e persiste dataset da Fase 2', () => {
+  const capMod = require('../src/core/captura-jogo.js');
+  const pasta = criarPastaTemp();
+
+  const evArea = capMod.parsearEventoClientTxt('2026/12/25 22:10:01 12345 [INFO Client 1] : You have entered Clearfell Encampment.');
+  assert.equal(evArea.tipo, 'area');
+  assert.equal(evArea.area, 'Clearfell Encampment');
+
+  const evLvl = capMod.parsearEventoClientTxt('2026/12/25 22:12:00 12345 [INFO Client 1] : xMAELSTROMx (Lich) is now level 45');
+  assert.equal(evLvl.tipo, 'level_up');
+  assert.equal(evLvl.level, 45);
+
+  const mgr = capMod.criar({ pastaDados: pasta, desktopCapturer: null, logger: null });
+  const reg = mgr.registrarCapturaMock({ arquivo: 'teste.jpg', tag: 'Combate', area: 'Clearfell Encampment', evento: 'area' });
+  assert.equal(mgr.obterEstado().total, 1);
+
+  const mgr2 = capMod.criar({ pastaDados: pasta, desktopCapturer: null, logger: null });
+  assert.equal(mgr2.obterEstado().total, 1);
+  mgr2.removerCaptura(reg.id);
+  assert.equal(mgr2.obterEstado().total, 0);
+
+  fs.rmSync(pasta, { recursive: true, force: true });
+});
+
 test('arquivos principais do renderer existem e não possuem erros de sintaxe', () => {
   const raiz = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(raiz, 'src/renderer/index.html'), 'utf8');
@@ -280,14 +304,16 @@ test('arquivos principais do renderer existem e não possuem erros de sintaxe', 
   assert.match(html, /id="conteudo"/);
   assert.match(html, /data-tab="personagem"/);
   assert.match(html, /data-tab="baus"/);
+  assert.match(html, /data-tab="capturas"/);
   assert.match(html, /data-tab="habilidades"/);
   assert.match(html, /data-tab="passivas"/);
   assert.match(css, /\.item-tooltip/);
   assert.match(css, /\.stash-tabs-bar/);
-  assert.match(css, /\.regex-bar/);
+  assert.match(css, /\.cap-grid/);
   assert.match(js, /importarPob2/);
   assert.match(js, /monitorarClipboard/);
   assert.match(js, /stashCriarAba/);
   assert.match(js, /stashGerarRegex/);
+  assert.match(js, /capturaBridge/);
   assert.match(js, /conectarOAuth/);
 });

@@ -713,4 +713,48 @@ kbd {
   align-items: start;
 }
 
+/* Fase 2: Galeria de Capturas do Jogo */
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+.cap-card {
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.cap-thumb {
+  width: 100%;
+  height: 118px;
+  object-fit: cover;
+  background: #0b0c0f;
+  display: block;
+}
+.cap-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.cap-info {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cap-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cap-del { padding: 2px 6px; font-size: 10px; }
+.cap-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+
 
