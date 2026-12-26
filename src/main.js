@@ -160,17 +160,39 @@ function iniciar() {
     const estadoConta = {
       conectado: contaGgg.estaConectado(),
       carregando: false,
+      carregandoDetalhes: false,
       erro: null,
+      erroDetalhes: null,
       accountName: null,
       diag: [],
       chars: [],
       selecionado: null,
+      detalhes: {},
     };
 
     function enviarConta() {
       if (win && !win.isDestroyed()) {
         win.webContents.send('conta:atualizada', { ...estadoConta });
       }
+    }
+
+    async function atualizarDetalhes(nomeChar, forcar = false) {
+      const alvo = String(nomeChar || estadoConta.selecionado || '').trim();
+      if (!alvo || !contaGgg.estaConectado()) return { ...estadoConta };
+      estadoConta.carregandoDetalhes = true;
+      estadoConta.erroDetalhes = null;
+      enviarConta();
+      try {
+        const det = await contaGgg.obterDetalhesPersonagem(alvo, forcar);
+        estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: det };
+      } catch (e) {
+        estadoConta.erroDetalhes = e.message;
+        logger.erro('DET', `Falha ao carregar detalhes de ${alvo}`, e.message);
+      } finally {
+        estadoConta.carregandoDetalhes = false;
+        enviarConta();
+      }
+      return { ...estadoConta };
     }
 
     async function atualizarPersonagens(forcar = false) {
@@ -180,6 +202,7 @@ function iniciar() {
         estadoConta.diag = [];
         estadoConta.chars = [];
         estadoConta.selecionado = null;
+        estadoConta.detalhes = {};
         enviarConta();
         return { ...estadoConta };
       }
@@ -195,6 +218,13 @@ function iniciar() {
         estadoConta.chars = lista;
         if (lista.length && (!estadoConta.selecionado || !lista.some((c) => c.name === estadoConta.selecionado))) {
           estadoConta.selecionado = lista[0].name;
+        }
+        // Carrega cache local de detalhes do personagem selecionado (sem fazer requisição extra)
+        if (estadoConta.selecionado && !estadoConta.detalhes[estadoConta.selecionado]) {
+          const cacheDet = contaGgg.lerCacheDetalhes(estadoConta.selecionado);
+          if (cacheDet) {
+            estadoConta.detalhes = { ...estadoConta.detalhes, [estadoConta.selecionado]: cacheDet };
+          }
         }
       } catch (e) {
         estadoConta.erro = e.message;
@@ -220,8 +250,10 @@ function iniciar() {
       await contaGgg.desconectar();
       estadoConta.conectado = false;
       estadoConta.erro = null;
+      estadoConta.erroDetalhes = null;
       estadoConta.chars = [];
       estadoConta.selecionado = null;
+      estadoConta.detalhes = {};
       enviarConta();
       return { ...estadoConta };
     });
@@ -229,9 +261,23 @@ function iniciar() {
     ipcMain.handle('conta:listar-personagens', () => atualizarPersonagens(true));
 
     ipcMain.handle('conta:selecionar-personagem', (_e, nome) => {
-      estadoConta.selecionado = String(nome || '') || null;
+      const alvo = String(nome || '') || null;
+      estadoConta.selecionado = alvo;
+      if (alvo && !estadoConta.detalhes[alvo]) {
+        const cacheDet = contaGgg.lerCacheDetalhes(alvo);
+        if (cacheDet) estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: cacheDet };
+      }
       enviarConta();
       return { ...estadoConta };
+    });
+
+    ipcMain.handle('conta:obter-detalhes', (_e, nome, forcar) => atualizarDetalhes(nome, Boolean(forcar)));
+
+    ipcMain.handle('conta:abrir-url', (_e, url) => {
+      const u = String(url || '');
+      if (/^https:\/\/(www\.)?pathofexile2?\.com\//i.test(u)) {
+        shell.openExternal(u);
+      }
     });
 
     if (contaGgg.estaConectado()) {

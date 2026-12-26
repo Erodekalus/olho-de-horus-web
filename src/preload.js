@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('horusConta', {
   desconectar: () => ipcRenderer.invoke('conta:desconectar'),
   listarPersonagens: () => ipcRenderer.invoke('conta:listar-personagens'),
   selecionarPersonagem: (nome) => ipcRenderer.invoke('conta:selecionar-personagem', nome),
+  obterDetalhes: (nome, forcar) => ipcRenderer.invoke('conta:obter-detalhes', nome, forcar),
+  abrirUrl: (url) => ipcRenderer.invoke('conta:abrir-url', url),
   aoAtualizar: (cb) => ipcRenderer.on('conta:atualizada', (_e, dados) => cb(dados)),
 });
 

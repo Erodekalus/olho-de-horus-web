@@ -122,6 +122,222 @@ function encontrarAccountNoJson(obj, prof = 0) {
   return null;
 }
 
+const RARIDADE_MAP = {
+  0: 'normal',
+  1: 'magic',
+  2: 'rare',
+  3: 'unique',
+  4: 'gem',
+  5: 'currency',
+  6: 'divination',
+  7: 'quest',
+  8: 'prophecy',
+  9: 'relic',
+};
+
+function normalizarSlotInventario(invId) {
+  const s = String(invId || '').trim();
+  const low = s.toLowerCase();
+  if (low === 'weapon' || low === 'mainhand') return 'Weapon';
+  if (low === 'offhand' || low === 'weapon2') return 'Offhand';
+  if (low === 'helm' || low === 'helmet') return 'Helm';
+  if (low === 'bodyarmour' || low === 'body' || low === 'chest') return 'BodyArmour';
+  if (low === 'gloves') return 'Gloves';
+  if (low === 'boots') return 'Boots';
+  if (low === 'amulet') return 'Amulet';
+  if (low === 'ring' || low === 'ring1' || low === 'leftring') return 'Ring';
+  if (low === 'ring2' || low === 'rightring') return 'Ring2';
+  if (low === 'belt') return 'Belt';
+  if (low.includes('flask')) return 'Flask';
+  if (low.includes('charm')) return 'Charm';
+  if (low === 'weapon2') return 'Weapon2';
+  if (low === 'offhand2') return 'Offhand2';
+  return s || 'Outro';
+}
+
+function normalizarItemPoe(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || '').replace(/<<[^>]+>>/g, '').trim();
+  const typeLine = String(raw.typeLine || raw.baseType || raw.base_type || '').replace(/<<[^>]+>>/g, '').trim();
+  if (!name && !typeLine) return null;
+
+  const frameType = Number(raw.frameType ?? raw.rarity ?? 0);
+  const raridade = typeof raw.rarity === 'string'
+    ? raw.rarity.toLowerCase()
+    : (RARIDADE_MAP[frameType] || 'normal');
+
+  const slot = normalizarSlotInventario(raw.inventoryId || raw.slot || '');
+  const toTextList = (arr) => (Array.isArray(arr) ? arr.map((x) => (typeof x === 'string' ? x : (x?.text || x?.displayString || ''))).filter(Boolean) : []);
+
+  const socketedItems = Array.isArray(raw.socketedItems)
+    ? raw.socketedItems.map(normalizarGemaPoe).filter(Boolean)
+    : [];
+
+  return {
+    id: raw.id || undefined,
+    slot,
+    inventoryId: raw.inventoryId || raw.slot || slot,
+    name: name || typeLine,
+    typeLine: name ? typeLine : '',
+    raridade,
+    frameType,
+    ilvl: Number(raw.ilvl || raw.itemLevel || 0) || 0,
+    icon: raw.icon || '',
+    implicitMods: toTextList(raw.implicitMods),
+    explicitMods: toTextList(raw.explicitMods),
+    enchantMods: toTextList(raw.enchantMods),
+    fracturedMods: toTextList(raw.fracturedMods),
+    craftedMods: toTextList(raw.craftedMods),
+    runeMods: toTextList(raw.runeMods),
+    corrupted: Boolean(raw.corrupted),
+    socketedItems,
+    propriedades: Array.isArray(raw.properties)
+      ? raw.properties.map((p) => ({
+          name: p?.name || '',
+          val: Array.isArray(p?.values) ? p.values.map((v) => v?.[0]).filter(Boolean).join(', ') : '',
+        })).filter((p) => p.name)
+      : [],
+  };
+}
+
+function normalizarGemaPoe(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || raw.typeLine || raw.baseType || '').replace(/<<[^>]+>>/g, '').trim();
+  if (!name) return null;
+  let level = Number(raw.level || 0) || 0;
+  let quality = Number(raw.quality || 0) || 0;
+  if (Array.isArray(raw.properties)) {
+    for (const p of raw.properties) {
+      const pn = String(p?.name || '').toLowerCase();
+      const val = Array.isArray(p?.values) && p.values[0] ? String(p.values[0][0] || '') : '';
+      const num = parseInt(val.replace(/[^\d]/g, ''), 10);
+      if (!level && pn.includes('level') && num) level = num;
+      if (!quality && pn.includes('quality') && num) quality = num;
+    }
+  }
+  const support = Boolean(raw.support || raw.isSupport || /support/i.test(raw.typeLine || raw.baseType || ''));
+  return {
+    name,
+    typeLine: String(raw.typeLine || '').trim(),
+    level,
+    quality,
+    support,
+    icon: raw.icon || '',
+    socket: raw.socket ?? null,
+  };
+}
+
+function extrairSkillsDeItens(items) {
+  const grupos = [];
+  for (const it of (items || [])) {
+    if (!it.socketedItems || !it.socketedItems.length) continue;
+    grupos.push({
+      origem: it.name || it.slot,
+      slot: it.slot,
+      gemas: it.socketedItems,
+    });
+  }
+  return grupos;
+}
+
+function extrairSkillsDeJson(obj) {
+  if (!obj || typeof obj !== 'object') return [];
+  const rawSkills = obj.skills || obj.skillGems || obj.gems || (obj.character && obj.character.skills);
+  if (!Array.isArray(rawSkills) || !rawSkills.length) return [];
+  const grupos = [];
+  for (const sk of rawSkills) {
+    if (!sk || typeof sk !== 'object') continue;
+    const gemas = [];
+    if (sk.activeGem || sk.active) {
+      const g = normalizarGemaPoe(sk.activeGem || sk.active);
+      if (g) gemas.push(g);
+    }
+    const suportes = sk.supportGems || sk.supports || sk.socketedItems || [];
+    if (Array.isArray(suportes)) {
+      for (const sp of suportes) {
+        const g = normalizarGemaPoe({ ...sp, support: sp?.support ?? true });
+        if (g) gemas.push(g);
+      }
+    }
+    if (!gemas.length) {
+      const g = normalizarGemaPoe(sk);
+      if (g) gemas.push(g);
+    }
+    if (gemas.length) {
+      grupos.push({
+        origem: sk.name || sk.label || gemas[0].name,
+        slot: sk.slot || 'Skill',
+        gemas,
+      });
+    }
+  }
+  return grupos;
+}
+
+function extrairPassivasDeJson(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const alvo = obj.passiveSkills || obj.passives || (obj.character && obj.character.passives) || obj;
+  const hashes = Array.isArray(alvo.hashes)
+    ? alvo.hashes
+    : (Array.isArray(alvo.hashes_ex) ? alvo.hashes_ex : null);
+  const items = Array.isArray(alvo.items) ? alvo.items.length : 0;
+  const hasNodes = alvo.nodes && typeof alvo.nodes === 'object';
+
+  if (!hashes && !hasNodes) return null;
+
+  const nomesChave = [];
+  if (hasNodes) {
+    for (const k of Object.keys(alvo.nodes)) {
+      const n = alvo.nodes[k];
+      if (n && (n.isKeystone || n.isNotable) && n.name) {
+        nomesChave.push({ name: n.name, tipo: n.isKeystone ? 'Keystone' : 'Notable' });
+      }
+    }
+  }
+
+  return {
+    total: hashes ? hashes.length : Object.keys(alvo.nodes || {}).length,
+    hashes: hashes ? hashes.slice(0, 400) : [],
+    hashesEx: Array.isArray(alvo.hashes_ex) ? alvo.hashes_ex.slice(0, 100) : [],
+    ascendancy: alvo.ascendancy || alvo.ascendancyClass || null,
+    jewels: items,
+    destaques: nomesChave.slice(0, 40),
+  };
+}
+
+function encontrarItemsNoJson(obj, prof = 0) {
+  if (!obj || prof > 6) return null;
+  if (Array.isArray(obj)) {
+    const pareceItem = (x) => x && typeof x === 'object' && !Array.isArray(x) &&
+      (x.typeLine || x.baseType) &&
+      (x.inventoryId || x.slot || x.frameType !== undefined || Array.isArray(x.explicitMods));
+    if (obj.length > 0 && obj.filter(pareceItem).length >= Math.min(2, obj.length)) {
+      return obj.filter(pareceItem).map(normalizarItemPoe).filter(Boolean);
+    }
+    for (const it of obj) {
+      const r = encontrarItemsNoJson(it, prof + 1);
+      if (r && r.length) return r;
+    }
+    return null;
+  }
+  if (typeof obj === 'object') {
+    if (Array.isArray(obj.items) && obj.items.length) {
+      const norm = obj.items.map(normalizarItemPoe).filter(Boolean);
+      if (norm.length) return norm;
+    }
+    if (Array.isArray(obj.equipment) && obj.equipment.length) {
+      const norm = obj.equipment.map(normalizarItemPoe).filter(Boolean);
+      if (norm.length) return norm;
+    }
+    for (const k of Object.keys(obj)) {
+      if (k === 'socketedItems') continue;
+      const r = encontrarItemsNoJson(obj[k], prof + 1);
+      if (r && r.length) return r;
+    }
+  }
+  return null;
+}
+
 function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logger }) {
   const arqSessao = path.join(pastaDados, 'ggg-sessao.bin');
   const arqMeta = path.join(pastaDados, 'ggg-meta.json');
@@ -246,6 +462,10 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
       chars: [],
       accountName: null,
       endpoints: [],
+      items: [],
+      skills: [],
+      passivas: null,
+      rawJsons: [],
     };
     let anexado = false;
 
@@ -256,7 +476,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
         const mime = String(res.mimeType || '').toLowerCase();
         const relevante =
           (mime.includes('json') ||
-            /character|account|profile|api|graphql/i.test(url)) &&
+            /character|account|profile|item|passive|skill|gem|equipment|api|graphql/i.test(url)) &&
           /pathofexile2?\.com/i.test(url) &&
           !/\.(js|css|png|jpg|jpeg|webp|svg|woff2?|ico)(\?|$)/i.test(url);
         if (relevante) {
@@ -280,11 +500,16 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
           let json;
           try { json = JSON.parse(trimmed); } catch { return; }
 
-          capturados.endpoints.push({ url: info.url, status: info.status, len: trimmed.length });
+          const chaves = json && !Array.isArray(json) && typeof json === 'object'
+            ? Object.keys(json).slice(0, 12)
+            : (Array.isArray(json) ? [`array(${json.length})`] : []);
+
+          capturados.endpoints.push({ url: info.url, status: info.status, len: trimmed.length, chaves });
           log('info', `XHR PoE2 capturado (${info.status})`, {
             url: info.url,
             len: trimmed.length,
-            amostra: trimmed.slice(0, 180),
+            chaves,
+            amostra: trimmed.slice(0, 160),
           });
 
           const acc = encontrarAccountNoJson(json);
@@ -295,6 +520,24 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
           if (chars && chars.length) {
             capturados.chars = chars;
             log('info', `Personagens extraídos via XHR (${chars.length})`, { url: info.url });
+          }
+
+          const itens = encontrarItemsNoJson(json);
+          if (itens && itens.length && itens.length >= capturados.items.length) {
+            capturados.items = itens;
+            log('info', `Itens extraídos via XHR (${itens.length})`, { url: info.url });
+          }
+
+          const sks = extrairSkillsDeJson(json);
+          if (sks && sks.length && sks.length >= capturados.skills.length) {
+            capturados.skills = sks;
+            log('info', `Habilidades extraídas via XHR (${sks.length})`, { url: info.url });
+          }
+
+          const pass = extrairPassivasDeJson(json);
+          if (pass && (!capturados.passivas || pass.total > capturados.passivas.total)) {
+            capturados.passivas = pass;
+            log('info', `Passivas extraídas via XHR (${pass.total})`, { url: info.url });
           }
         } catch (e) {
           // Alguns bodies de redirect/preflight não têm conteúdo; ignorar silenciosamente
@@ -885,12 +1128,309 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
     return { chars: [], accountName: accountHash, diag };
   }
 
+  function arqCacheDetalhes(nomeChar) {
+    const slug = String(nomeChar || '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+    return path.join(pastaDados, `ggg-det-${slug}.json`);
+  }
+
+  function lerCacheDetalhes(nomeChar) {
+    try {
+      const c = JSON.parse(fs.readFileSync(arqCacheDetalhes(nomeChar), 'utf8'));
+      if (c && c.charName) return c;
+    } catch {}
+    return null;
+  }
+
+  function salvarCacheDetalhes(nomeChar, dados) {
+    try {
+      fs.mkdirSync(pastaDados, { recursive: true });
+      fs.writeFileSync(arqCacheDetalhes(nomeChar), JSON.stringify({ ...dados, atualizadoEm: Date.now() }));
+    } catch {}
+  }
+
+  // Etapa 3: Carrega equipamentos, habilidades (gemas) e árvore passiva do personagem selecionado
+  // 1) Tenta navegar/clicar no personagem dentro de https://pathofexile2.com/my-account/characters (interceptando XHR via CDP)
+  // 2) Fallback: endpoints legados get-items / get-passive-skills na mesma sessão
+  async function obterDetalhesPersonagem(nomeChar, forcar = false) {
+    const charName = String(nomeChar || '').trim();
+    if (!charName) throw new Error('Nenhum personagem selecionado.');
+
+    const cache = lerCacheDetalhes(charName);
+    if (!forcar && cache && (Date.now() - (cache.atualizadoEm || 0)) < 10 * 60 * 1000) {
+      log('info', `Retornando detalhes em cache para ${charName}`);
+      return cache;
+    }
+
+    const diag = [];
+    let items = [];
+    let skills = [];
+    let passivas = null;
+    let urlFinal = `${URL_POE2_CHARS}/${encodeURIComponent(charName)}`;
+    let endpoints = [];
+
+    if (BrowserWindow) {
+      log('info', `Iniciando captura Etapa 3 para "${charName}"`);
+      const resPoe2 = await new Promise((resolve) => {
+        const win = new BrowserWindow({
+          show: false,
+          width: 1024,
+          height: 760,
+          title: `Path of Exile 2 — ${charName}`,
+          autoHideMenuBar: true,
+          webPreferences: {
+            partition: 'persist:ggg',
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
+        });
+
+        const { capturados, desconectarDebugger } = anexarInterceptadorRede(win);
+        let concluido = false;
+        let visivel = false;
+        let clicou = false;
+        let coletando = false;
+        let timerOculto = null;
+        let timerTotal = null;
+
+        const mostrar = (motivo) => {
+          if (visivel || concluido || win.isDestroyed()) return;
+          visivel = true;
+          clearTimeout(timerOculto);
+          log('info', `Exibindo janela PoE 2 (detalhes: ${motivo})`);
+          try {
+            win.setAlwaysOnTop(true, 'floating');
+            win.show();
+            win.focus();
+          } catch {}
+        };
+
+        const finalizar = (out) => {
+          if (concluido) return;
+          concluido = true;
+          clearTimeout(timerOculto);
+          clearTimeout(timerTotal);
+          desconectarDebugger();
+          if (!win.isDestroyed()) {
+            try { win.close(); } catch {}
+          }
+          resolve(out);
+        };
+
+        const tentarAbrirPersonagem = async () => {
+          if (coletando || concluido || win.isDestroyed()) return;
+          const urlAtual = win.webContents.getURL() || '';
+          const titulo = win.webContents.getTitle() || '';
+          if (ehCloudflare(titulo) || ehUrlAuth(urlAtual)) {
+            mostrar(ehCloudflare(titulo) ? `Cloudflare: ${titulo}` : 'Auth/OAuth');
+            return;
+          }
+          if (!/^https:\/\/(www\.)?pathofexile2\.com\/my-account\/characters/i.test(urlAtual)) return;
+
+          coletando = true;
+          log('info', `Página de personagens pronta para detalhes de "${charName}"`, { urlAtual });
+
+          // Aguarda um pouco pelos XHR iniciais
+          await new Promise((r) => setTimeout(r, 1500));
+
+          // Tenta clicar no link/card do personagem se ainda não houver itens capturados
+          if (!clicou && capturados.items.length === 0) {
+            clicou = true;
+            try {
+              const clicouInfo = await win.webContents.executeJavaScript(`
+                (() => {
+                  const alvo = ${JSON.stringify(charName)}.toLowerCase();
+                  // 1. Link direto para o personagem
+                  const links = Array.from(document.querySelectorAll('a[href*="character"], a[href*="/my-account/"]'));
+                  for (const a of links) {
+                    const txt = (a.innerText || '').trim().toLowerCase();
+                    const href = (a.getAttribute('href') || '').toLowerCase();
+                    if (txt.includes(alvo) || href.includes(encodeURIComponent(alvo)) || href.includes(alvo)) {
+                      a.click();
+                      return { clicou: true, tipo: 'link', href: a.getAttribute('href') };
+                    }
+                  }
+                  // 2. Card/botão contendo o nome exato do personagem
+                  const els = Array.from(document.querySelectorAll('button, [role="button"], [class*="character"], li, tr'));
+                  for (const el of els) {
+                    const txt = (el.innerText || '').trim().toLowerCase();
+                    if (txt && txt.length < 180 && txt.includes(alvo)) {
+                      el.click();
+                      return { clicou: true, tipo: 'elemento', tag: el.tagName };
+                    }
+                  }
+                  return { clicou: false };
+                })()
+              `);
+              log('info', 'Tentativa de abrir personagem no PoE 2', clicouInfo);
+            } catch (e) {
+              log('warn', 'Erro ao tentar clicar no personagem', e.message);
+            }
+
+            // Aguarda XHR após clique (até 4.5s)
+            for (let i = 0; i < 9; i++) {
+              if (concluido || win.isDestroyed()) return;
+              if (capturados.items.length > 0 && capturados.passivas) break;
+              await new Promise((r) => setTimeout(r, 500));
+            }
+          }
+
+          // Extrai o que estiver em __NEXT_DATA__ / scripts JSON caso XHR não tenha trazido tudo
+          let inlineRes = { items: [], skills: [], passivas: null, url: win.webContents.getURL() };
+          try {
+            inlineRes = await win.webContents.executeJavaScript(`
+              (() => {
+                const url = location.href;
+                const scripts = Array.from(document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__'));
+                const textos = scripts.map((s) => s.textContent || '').filter(Boolean);
+                return { url, title: document.title, scriptsCount: textos.length, textSample: (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 260) };
+              })()
+            `);
+          } catch {}
+
+          finalizar({
+            items: capturados.items,
+            skills: capturados.skills,
+            passivas: capturados.passivas,
+            endpoints: capturados.endpoints,
+            url: inlineRes?.url || urlAtual,
+            title: inlineRes?.title || titulo,
+            amostra: inlineRes?.textSample || '',
+          });
+        };
+
+        win.webContents.on('did-finish-load', tentarAbrirPersonagem);
+        win.webContents.on('did-navigate-in-page', tentarAbrirPersonagem);
+        win.webContents.on('page-title-updated', (_e, titulo) => {
+          const urlAtual = win.webContents.getURL() || '';
+          if (ehCloudflare(titulo)) mostrar(`Cloudflare: ${titulo}`);
+          else if (!ehUrlAuth(urlAtual) && /^https:\/\/(www\.)?pathofexile2\.com\/my-account\/characters/i.test(urlAtual)) {
+            tentarAbrirPersonagem();
+          }
+        });
+
+        timerOculto = setTimeout(() => {
+          if (!coletando && !concluido && !win.isDestroyed()) {
+            mostrar('Timeout modo oculto');
+          }
+        }, 9000);
+
+        timerTotal = setTimeout(() => {
+          log('warn', `Timeout total ao buscar detalhes de "${charName}"`);
+          finalizar({
+            items: capturados.items,
+            skills: capturados.skills,
+            passivas: capturados.passivas,
+            endpoints: capturados.endpoints,
+            url: win.isDestroyed() ? '' : win.webContents.getURL(),
+            erro: 'Tempo esgotado buscando detalhes no pathofexile2.com.',
+          });
+        }, 60000);
+
+        win.on('closed', () => {
+          if (!concluido) {
+            finalizar({
+              items: capturados.items,
+              skills: capturados.skills,
+              passivas: capturados.passivas,
+              endpoints: capturados.endpoints,
+              url: urlFinal,
+            });
+          }
+        });
+
+        win.loadURL(URL_POE2_CHARS);
+      });
+
+      items = resPoe2.items || [];
+      skills = resPoe2.skills || [];
+      passivas = resPoe2.passivas || null;
+      urlFinal = resPoe2.url || urlFinal;
+      endpoints = resPoe2.endpoints || [];
+      if (resPoe2.erro) diag.push(resPoe2.erro);
+      diag.push(`pathofexile2.com: ${items.length} item(ns), ${skills.length} skill(s), ${passivas ? `${passivas.total} passivas` : '0 passivas'}`);
+    }
+
+    // Fallback legado único para get-items / get-passive-skills (respeitando rate limit)
+    const accountHash = normalizarAccountHash(lerMeta().accountName || null);
+    const sid = carregarSessao();
+    if (items.length === 0 && accountHash && sid && sid !== 'POE2_SESSION' && Date.now() >= bloqueadoAte) {
+      const qAcc = encodeURIComponent(accountHash);
+      const qChar = encodeURIComponent(charName);
+      try {
+        const rItems = await browserFetch(`/character-window/get-items?accountName=${qAcc}&character=${qChar}&realm=poe2`);
+        if (rItems.ok) {
+          const json = JSON.parse(rItems.text);
+          const norm = encontrarItemsNoJson(json) || [];
+          if (norm.length) {
+            items = norm;
+            diag.push(`get-items (realm=poe2): ${items.length} item(ns)`);
+          } else {
+            diag.push('get-items (realm=poe2): 0 itens');
+          }
+        } else if (rItems.status === 429) {
+          const waitSec = Math.max(30, parseInt(rItems.retryAfter || '60', 10) || 60);
+          bloqueadoAte = Date.now() + waitSec * 1000;
+          salvarMeta({ bloqueadoAte });
+          diag.push(`get-items: HTTP 429 (aguarde ${waitSec}s)`);
+        } else {
+          diag.push(`get-items: HTTP ${rItems.status}`);
+        }
+      } catch (e) {
+        diag.push(`get-items: ${e.message}`);
+      }
+
+      if (!passivas && Date.now() >= bloqueadoAte) {
+        await new Promise((r) => setTimeout(r, 900));
+        try {
+          const rPass = await browserFetch(`/character-window/get-passive-skills?accountName=${qAcc}&character=${qChar}&realm=poe2`);
+          if (rPass.ok) {
+            const json = JSON.parse(rPass.text);
+            passivas = extrairPassivasDeJson(json);
+            if (passivas) diag.push(`get-passive-skills (realm=poe2): ${passivas.total} passivas`);
+            else diag.push('get-passive-skills (realm=poe2): 0 passivas');
+          } else {
+            diag.push(`get-passive-skills: HTTP ${rPass.status}`);
+          }
+        } catch (e) {
+          diag.push(`get-passive-skills: ${e.message}`);
+        }
+      }
+    }
+
+    // Se skills vier vazio mas os itens têm gemas engastadas, monta os grupos de habilidades
+    if (!skills.length && items.length) {
+      skills = extrairSkillsDeItens(items);
+    }
+
+    const resultado = {
+      charName,
+      items,
+      skills,
+      passivas,
+      url: urlFinal,
+      endpoints: endpoints.slice(0, 12),
+      diag,
+      atualizadoEm: Date.now(),
+    };
+
+    salvarCacheDetalhes(charName, resultado);
+    log('info', `Detalhes Etapa 3 concluídos para "${charName}"`, {
+      items: items.length,
+      skills: skills.length,
+      passivas: passivas ? passivas.total : 0,
+      endpoints: endpoints.length,
+    });
+    return resultado;
+  }
+
   return {
     estaConectado,
     abrirLogin,
     desconectar,
     listarPersonagens,
     lerCacheChars,
+    obterDetalhesPersonagem,
+    lerCacheDetalhes,
   };
 }
 

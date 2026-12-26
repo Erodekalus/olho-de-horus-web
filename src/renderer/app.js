@@ -28,8 +28,9 @@
     tab: 'inicio',
     collapsed: false,
     filtro: '',
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '0.2.8' },
-    conta: { conectado: false, carregando: false, erro: null, chars: [], selecionado: null },
+    itemFocado: null,
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '0.3.0' },
+    conta: { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {} },
     logs: { linhas: [], caminho: '' },
   };
 
@@ -185,54 +186,122 @@
     }
 
     if (state.tab === 'personagem') {
+      const det = (ativo && c.detalhes && c.detalhes[ativo.name]) || null;
+      const items = (det && Array.isArray(det.items)) ? det.items : [];
+      const passivas = (det && det.passivas) || null;
+      const porSlot = {};
+      for (const it of items) {
+        if (!porSlot[it.slot]) porSlot[it.slot] = it;
+      }
+      const focado = (state.itemFocado && items.find((i) => (i.id || i.slot + ':' + i.name) === state.itemFocado)) || items[0] || null;
+      const slotDefs = [
+        ['Weapon', 'Arma 1', true],
+        ['Helm', 'Elmo', false],
+        ['Offhand', 'Arma 2', true],
+        ['Ring', 'Anel 1', false],
+        ['BodyArmour', 'Peitoral', true],
+        ['Ring2', 'Anel 2', false],
+        ['Gloves', 'Luvas', false],
+        ['Belt', 'Cinto', false],
+        ['Boots', 'Botas', false],
+      ];
+      const listaSlots = [
+        ['Weapon', 'Arma 1'],
+        ['Offhand', 'Arma 2'],
+        ['Helm', 'Elmo'],
+        ['BodyArmour', 'Peitoral'],
+        ['Gloves', 'Luvas'],
+        ['Boots', 'Botas'],
+        ['Amulet', 'Amuleto'],
+        ['Ring', 'Anel 1'],
+        ['Ring2', 'Anel 2'],
+        ['Belt', 'Cinto'],
+      ];
+
       root.innerHTML = `
         <div class="page-header">
           <div>
             <h1 class="page-title">${ativo ? esc(ativo.name) : 'Personagem'}</h1>
-            <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'Standard')} (Etapa 3 carregará os itens)` : 'Selecione um personagem na aba Minha Conta.'}</p>
+            <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'PoE 2')}` : 'Selecione um personagem na aba Minha Conta.'}</p>
           </div>
-          <button id="btn-ir-conta" class="btn-outline">Trocar personagem…</button>
+          <div style="display:flex;gap:8px">
+            ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar equipamentos')}</button>` : ''}
+            <button id="btn-ir-conta" class="btn-outline">Trocar…</button>
+          </div>
         </div>
+
+        ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
 
         <div class="metrics-strip">
           <div class="metric-cell"><div class="metric-lbl">NÍVEL</div><div class="metric-val">${ativo ? esc(ativo.level) : '—'}</div></div>
-          <div class="metric-cell"><div class="metric-lbl">VIDA</div><div class="metric-val">—</div></div>
-          <div class="metric-cell"><div class="metric-lbl">ESCUDO</div><div class="metric-val">—</div></div>
-          <div class="metric-cell"><div class="metric-lbl">PASSIVAS</div><div class="metric-val">—</div></div>
-        </div>
-
-        <div class="res-bar">
-          <span>RESISTÊNCIAS</span>
-          <span style="color:var(--red)">Fogo —</span>
-          <span style="color:var(--blue)">Frio —</span>
-          <span style="color:var(--gold)">Raio —</span>
-          <span style="color:var(--purple)">Caos —</span>
+          <div class="metric-cell"><div class="metric-lbl">ITENS EQUIP.</div><div class="metric-val">${det ? items.length : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">HABILIDADES</div><div class="metric-val">${det ? (det.skills || []).length : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">PASSIVAS</div><div class="metric-val">${passivas ? passivas.total : '—'}</div></div>
         </div>
 
         <div class="card">
-          <div class="card-kicker">ITENS EQUIPADOS</div>
-          <div class="equip-grid">
-            <div class="paperdoll">
-              <div class="doll-slot tall">Arma 1</div>
-              <div class="doll-slot">Elmo</div>
-              <div class="doll-slot tall">Arma 2</div>
-              <div class="doll-slot">Anel 1</div>
-              <div class="doll-slot tall">Peitoral</div>
-              <div class="doll-slot">Anel 2</div>
-              <div class="doll-slot">Luvas</div>
-              <div class="doll-slot">Cinto</div>
-              <div class="doll-slot">Botas</div>
+          <div class="card-kicker">ITENS EQUIPADOS ${det ? `· ${items.length} encontrado(s)` : ''}</div>
+          ${!ativo ? `<p class="page-sub">Selecione um personagem na aba Minha Conta para visualizar os equipamentos.</p>` : `
+            <div class="equip-grid">
+              <div class="paperdoll">
+                ${slotDefs.map(([key, label, tall]) => {
+                  const it = porSlot[key];
+                  const itemKey = it ? (it.id || `${it.slot}:${it.name}`) : '';
+                  const sel = focado && it && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
+                  const rarCls = it ? `rar-${esc(it.raridade || 'normal')}` : '';
+                  return `
+                    <button class="doll-slot ${tall ? 'tall' : ''} ${it ? 'filled ' + rarCls : ''} ${sel ? 'active' : ''}" ${it ? `data-item-key="${esc(itemKey)}"` : 'disabled'} title="${it ? esc(it.name) : label}">
+                      ${it && it.icon ? `<img class="doll-ico" src="${esc(it.icon)}" alt="" />` : ''}
+                      <span class="doll-lbl">${it ? esc(it.name) : label}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="slot-right">
+                ${focado ? `
+                  <div class="item-tooltip rar-${esc(focado.raridade || 'normal')}">
+                    <div class="tt-head">
+                      <div>
+                        <div class="tt-name">${esc(focado.name)}</div>
+                        ${focado.typeLine ? `<div class="tt-type">${esc(focado.typeLine)}</div>` : ''}
+                      </div>
+                      <span class="tt-slot">${esc(focado.slot)}${focado.ilvl ? ` · iLvl ${focado.ilvl}` : ''}</span>
+                    </div>
+                    ${focado.propriedades && focado.propriedades.length ? `<div class="tt-sec">${focado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
+                    ${focado.implicitMods && focado.implicitMods.length ? `<div class="tt-sec tt-imp">${focado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                    ${focado.enchantMods && focado.enchantMods.length ? `<div class="tt-sec tt-enc">${focado.enchantMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                    ${focado.explicitMods && focado.explicitMods.length ? `<div class="tt-sec tt-exp">${focado.explicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                    ${focado.corrupted ? `<div class="tt-corrupt">Corrompido</div>` : ''}
+                  </div>
+                ` : `
+                  <div class="slot-table">
+                    ${listaSlots.map(([key, label]) => {
+                      const it = porSlot[key];
+                      return `<div class="slot-row"><span class="slot-name">${label}</span><span class="slot-item">${it ? esc(it.name) : '—'}</span></div>`;
+                    }).join('')}
+                  </div>
+                  ${det && !items.length ? `<p class="page-sub" style="margin-top:10px">Nenhum item retornado ainda. Confira a aba <b>Logs (Back)</b> para ver os endpoints XHR capturados em pathofexile2.com.</p>` : `<p class="page-sub" style="margin-top:10px">Clique em <b>Carregar equipamentos</b> para buscar os itens, habilidades e passivas de <b>${esc(ativo.name)}</b>.</p>`}
+                `}
+              </div>
             </div>
-            <div class="slot-table">
-              <div class="slot-row"><span class="slot-name">Arma 1</span><span class="slot-item">Aguardando Etapa 3</span></div>
-              <div class="slot-row"><span class="slot-name">Elmo</span><span class="slot-item">—</span></div>
-              <div class="slot-row"><span class="slot-name">Peitoral</span><span class="slot-item">—</span></div>
-              <div class="slot-row"><span class="slot-name">Luvas</span><span class="slot-item">—</span></div>
-              <div class="slot-row"><span class="slot-name">Botas</span><span class="slot-item">—</span></div>
-              <div class="slot-row"><span class="slot-name">Amuleto</span><span class="slot-item">—</span></div>
-              <div class="slot-row"><span class="slot-name">Anéis / Cinto</span><span class="slot-item">—</span></div>
-            </div>
-          </div>
+
+            ${det && items.length ? `
+              <div class="slot-table" style="margin-top:14px">
+                ${items.map((it) => {
+                  const itemKey = it.id || `${it.slot}:${it.name}`;
+                  const sel = focado && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
+                  return `<button class="slot-row slot-btn ${sel ? 'active' : ''}" data-item-key="${esc(itemKey)}">
+                    <span class="slot-name">${esc(it.slot)}</span>
+                    <span class="slot-item rar-txt-${esc(it.raridade || 'normal')}">${esc(it.name)}${it.typeLine ? ` <span class="slot-type">${esc(it.typeLine)}</span>` : ''}</span>
+                    <span class="slot-mods">${(it.explicitMods || []).length} mod(s)</span>
+                  </button>`;
+                }).join('')}
+              </div>
+            ` : ''}
+
+            ${det && det.diag && det.diag.length && !items.length ? `<div style="margin-top:10px;font-size:11px;color:var(--muted);line-height:1.5">${det.diag.map((d) => `<div>• ${esc(d)}</div>`).join('')}</div>` : ''}
+          `}
         </div>
       `;
       bindEvents();
@@ -252,17 +321,81 @@
       return;
     }
 
-    if (state.tab === 'habilidades' || state.tab === 'passivas') {
-      const titulo = state.tab === 'habilidades' ? 'Habilidades' : 'Árvore Passiva';
+    if (state.tab === 'habilidades') {
+      const det = (ativo && c.detalhes && c.detalhes[ativo.name]) || null;
+      const skills = (det && Array.isArray(det.skills)) ? det.skills : [];
       root.innerHTML = `
         <div class="page-header">
           <div>
-            <h1 class="page-title">${titulo}</h1>
-            <p class="page-sub">${ativo ? `Personagem selecionado: ${esc(ativo.name)} · será preenchido na Etapa 3.` : 'Selecione um personagem na aba Minha Conta.'}</p>
+            <h1 class="page-title">Habilidades</h1>
+            <p class="page-sub">${ativo ? `Gemas ativas e de suporte de ${esc(ativo.name)}.` : 'Selecione um personagem na aba Minha Conta.'}</p>
+          </div>
+          ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar habilidades')}</button>` : ''}
+        </div>
+        ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
+        <div class="card">
+          <div class="card-kicker">GRUPOS DE HABILIDADES (${skills.length})</div>
+          ${skills.length ? `
+            <div class="skill-list">
+              ${skills.map((grp) => `
+                <div class="skill-group">
+                  <div class="skill-head">
+                    <b>${esc(grp.origem || 'Skill')}</b>
+                    <span class="skill-slot">${esc(grp.slot || '')}</span>
+                  </div>
+                  <div class="gem-row">
+                    ${(grp.gemas || []).map((g) => `
+                      <div class="gem-pill ${g.support ? 'support' : 'active'}">
+                        ${g.icon ? `<img class="gem-ico" src="${esc(g.icon)}" alt="" />` : ''}
+                        <span>${esc(g.name)}</span>
+                        ${g.level ? `<small>Nv ${g.level}${g.quality ? ` / ${g.quality}%` : ''}</small>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<p class="page-sub">${det ? 'Nenhuma habilidade retornada ainda para este personagem. Verifique os endpoints XHR na aba <b>Logs (Back)</b>.' : 'Clique em <b>Carregar habilidades</b> para buscar as gemas do personagem selecionado.'}</p>`}
+        </div>
+      `;
+      bindEvents();
+      return;
+    }
+
+    if (state.tab === 'passivas') {
+      const det = (ativo && c.detalhes && c.detalhes[ativo.name]) || null;
+      const pass = (det && det.passivas) || null;
+      root.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Árvore Passiva</h1>
+            <p class="page-sub">${ativo ? `Pontos alocados e destaques de ${esc(ativo.name)}.` : 'Selecione um personagem na aba Minha Conta.'}</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar passivas')}</button>` : ''}
+            ${det && det.url ? `<button id="btn-open-poe2" class="btn-outline">Abrir no site</button>` : ''}
           </div>
         </div>
-        <div class="card"><p class="page-sub">Espaço reservado para a Etapa 3.</p></div>
+        ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
+        <div class="metrics-strip">
+          <div class="metric-cell"><div class="metric-lbl">PONTOS ALOCADOS</div><div class="metric-val">${pass ? pass.total : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">ASCENSÃO</div><div class="metric-val">${pass && pass.ascendancy ? esc(pass.ascendancy) : (ativo ? esc(ativo.class || '—') : '—')}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">JOIAS</div><div class="metric-val">${pass ? pass.jewels : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">NOTABLES</div><div class="metric-val">${pass && pass.destaques ? pass.destaques.length : '—'}</div></div>
+        </div>
+        <div class="card">
+          <div class="card-kicker">RESUMO DA ÁRVORE</div>
+          ${pass ? `
+            ${pass.destaques && pass.destaques.length ? `
+              <div class="node-tags">
+                ${pass.destaques.map((n) => `<span class="node-tag ${n.tipo === 'Keystone' ? 'keystone' : ''}">${esc(n.name)} <small>${esc(n.tipo)}</small></span>`).join('')}
+              </div>
+            ` : `<p class="page-sub">Foram encontrados <b>${pass.total}</b> nós alocados (IDs salvos em cache).</p>`}
+            ${pass.hashes && pass.hashes.length ? `<div class="hash-box">${esc(pass.hashes.slice(0, 60).join(', '))}${pass.hashes.length > 60 ? ` … (+${pass.hashes.length - 60})` : ''}</div>` : ''}
+          ` : `<p class="page-sub">${det ? 'Nenhuma informação de passivas retornada ainda. Verifique os endpoints XHR na aba <b>Logs (Back)</b>.' : 'Clique em <b>Carregar passivas</b> para buscar a árvore do personagem selecionado.'}</p>`}
+        </div>
       `;
+      bindEvents();
       return;
     }
 
@@ -351,8 +484,38 @@
 
     document.querySelectorAll('[data-pick-char]').forEach((el) => {
       el.onclick = async () => {
+        state.itemFocado = null;
         const res = await contaBridge.selecionarPersonagem(el.dataset.pickChar);
         aplicarEstadoConta(res);
+        render();
+      };
+    });
+
+    const btnLoadDet = document.getElementById('btn-load-detalhes');
+    if (btnLoadDet) {
+      btnLoadDet.onclick = async () => {
+        const ativo = charAtivo();
+        if (!ativo) return;
+        btnLoadDet.disabled = true;
+        btnLoadDet.textContent = 'Carregando…';
+        const res = await contaBridge.obterDetalhes(ativo.name, true);
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnOpenPoe2 = document.getElementById('btn-open-poe2');
+    if (btnOpenPoe2) {
+      btnOpenPoe2.onclick = () => {
+        const ativo = charAtivo();
+        const det = (ativo && state.conta.detalhes && state.conta.detalhes[ativo.name]) || null;
+        if (det && det.url) contaBridge.abrirUrl(det.url);
+      };
+    }
+
+    document.querySelectorAll('[data-item-key]').forEach((el) => {
+      el.onclick = () => {
+        state.itemFocado = el.dataset.itemKey;
         render();
       };
     });
@@ -451,7 +614,7 @@
 
   // Sem dados de exemplo: fora do Electron, informa que a conexão real ocorre no app Windows (.exe)
   function criarFallbackConta() {
-    const vazio = { conectado: false, carregando: false, erro: null, chars: [], selecionado: null };
+    const vazio = { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {} };
     return {
       obter: () => Promise.resolve({ ...vazio }),
       conectar: () => Promise.resolve({
@@ -461,6 +624,8 @@
       desconectar: () => Promise.resolve({ ...vazio }),
       listarPersonagens: () => Promise.resolve({ ...vazio }),
       selecionarPersonagem: () => Promise.resolve({ ...vazio }),
+      obterDetalhes: () => Promise.resolve({ ...vazio }),
+      abrirUrl: () => {},
       aoAtualizar: () => {},
     };
   }

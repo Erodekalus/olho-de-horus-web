@@ -521,4 +521,119 @@ kbd {
   user-select: text;
 }
 
+/* Etapa 3: Paperdoll, Tooltip de Item, Habilidades e Passivas */
+.doll-slot {
+  position: relative;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  overflow: hidden;
+  cursor: default;
+}
+.doll-slot.filled { cursor: pointer; border-style: solid; background: rgba(255, 255, 255, 0.04); }
+.doll-slot.active { box-shadow: 0 0 0 1px var(--gold); }
+.doll-ico { max-width: 100%; max-height: 52px; object-fit: contain; pointer-events: none; }
+.doll-lbl { font-size: 9px; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.rar-normal { border-color: #6b707d; }
+.rar-magic { border-color: #64a6e8; }
+.rar-rare { border-color: #e8c860; }
+.rar-unique { border-color: #d97a3a; }
+.rar-txt-normal { color: #d6dae2; }
+.rar-txt-magic { color: #7bb6f5; }
+.rar-txt-rare { color: #f2d36b; }
+.rar-txt-unique { color: #e88948; }
+
+.item-tooltip {
+  background: #0d0e12;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.tt-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 8px;
+}
+.tt-name { font-size: 14px; font-weight: 700; color: var(--gold); }
+.item-tooltip.rar-magic .tt-name { color: #7bb6f5; }
+.item-tooltip.rar-unique .tt-name { color: #e88948; }
+.item-tooltip.rar-normal .tt-name { color: var(--text); }
+.tt-type { font-size: 11px; color: var(--muted); }
+.tt-slot { font-size: 10px; color: var(--muted); text-transform: uppercase; white-space: nowrap; }
+.tt-sec { padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.tt-sec:last-child { border-bottom: none; }
+.tt-imp { color: #9ec3ff; }
+.tt-enc { color: #b4e8d2; }
+.tt-exp { color: #c7d6ff; }
+.tt-corrupt { color: var(--red); font-weight: 700; margin-top: 4px; font-size: 11px; text-transform: uppercase; }
+
+.slot-btn {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  grid-template-columns: 95px 1fr auto;
+  border-radius: 5px;
+  padding: 5px 6px;
+}
+.slot-btn:hover { background: rgba(255, 255, 255, 0.04); }
+.slot-btn.active { background: rgba(232, 200, 130, 0.09); }
+.slot-type { color: var(--muted); font-weight: 400; font-size: 11px; }
+.slot-mods { font-size: 11px; color: var(--muted); }
+
+.skill-list { display: flex; flex-direction: column; gap: 10px; }
+.skill-group {
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.skill-head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; }
+.skill-slot { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.gem-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.gem-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: #101218;
+}
+.gem-pill.active { border-color: rgba(232, 200, 130, 0.5); color: var(--gold); }
+.gem-pill.support { border-color: rgba(100, 166, 232, 0.45); color: #9fc7f5; }
+.gem-pill small { color: var(--muted); font-size: 10px; }
+.gem-ico { width: 16px; height: 16px; object-fit: contain; }
+
+.node-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.node-tag {
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  font-size: 11px;
+}
+.node-tag.keystone { border-color: var(--gold); color: var(--gold); font-weight: 600; }
+.node-tag small { color: var(--muted); margin-left: 4px; font-size: 10px; }
+.hash-box {
+  margin-top: 8px;
+  background: #0b0c0f;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-word;
+  user-select: text;
+}
