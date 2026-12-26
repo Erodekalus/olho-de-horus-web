@@ -36,18 +36,40 @@ function normalizarAccountHash(acc) {
   return String(acc).replace(/-(\d{3,6})$/, '#$1');
 }
 
+const CLASSES_POE2 = {
+  Witch1: 'Blood Mage',
+  Witch2: 'Infernalist',
+  Witch3: 'Lich',
+  Warrior1: 'Titan',
+  Warrior2: 'Warbringer',
+  Warrior3: 'Smith of Kitava',
+  Ranger1: 'Deadeye',
+  Ranger2: 'Pathfinder',
+  Sorceress1: 'Stormweaver',
+  Sorceress2: 'Chronomancer',
+  Mercenary1: 'Witchhunter',
+  Mercenary2: 'Gemling Legionnaire',
+  Mercenary3: 'Tactician',
+  Monk1: 'Invoker',
+  Monk2: 'Acolyte of Chayula',
+  Huntress1: 'Amazon',
+  Huntress2: 'Ritualist',
+};
+
 function normalizarPersonagem(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const name = raw.name || raw.characterName || raw.character_name;
   if (typeof name !== 'string' || !name.trim()) return null;
 
-  const classe =
+  const classeBruta = String(
     raw.class ||
     raw.className ||
     raw.class_name ||
     raw.ascendancyClassName ||
     (typeof raw.ascendancy === 'string' ? raw.ascendancy : '') ||
-    '';
+    ''
+  );
+  const classe = CLASSES_POE2[classeBruta] || classeBruta;
 
   const level = Number(raw.level ?? raw.lvl ?? 0) || 0;
   const league =
@@ -57,7 +79,8 @@ function normalizarPersonagem(raw) {
 
   return {
     name: name.trim(),
-    class: String(classe || ''),
+    class: classe,
+    classRaw: classeBruta,
     level,
     league: String(league || 'PoE 2'),
     experience: Number(raw.experience || 0) || 0,
@@ -1148,28 +1171,32 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
     } catch {}
   }
 
-  // Etapa 3: Carrega equipamentos, habilidades (gemas) e árvore passiva do personagem selecionado
-  // 1) Tenta navegar/clicar no personagem dentro de https://pathofexile2.com/my-account/characters (interceptando XHR via CDP)
-  // 2) Fallback: endpoints legados get-items / get-passive-skills na mesma sessão
+  // Etapa 3: Carrega equipamentos, habilidades (gemas) e árvore passiva via internal-api do pathofexile2.com
   async function obterDetalhesPersonagem(nomeChar, forcar = false) {
     const charName = String(nomeChar || '').trim();
     if (!charName) throw new Error('Nenhum personagem selecionado.');
 
     const cache = lerCacheDetalhes(charName);
-    if (!forcar && cache && (Date.now() - (cache.atualizadoEm || 0)) < 10 * 60 * 1000) {
+    if (!forcar && cache && cache.items && cache.items.length && (Date.now() - (cache.atualizadoEm || 0)) < 10 * 60 * 1000) {
       log('info', `Retornando detalhes em cache para ${charName}`);
       return cache;
     }
+
+    const cacheChars = lerCacheChars();
+    const charObj = cacheChars && Array.isArray(cacheChars.chars)
+      ? cacheChars.chars.find((c) => c.name === charName)
+      : null;
+    const charId = charObj && charObj.id ? String(charObj.id) : null;
 
     const diag = [];
     let items = [];
     let skills = [];
     let passivas = null;
-    let urlFinal = `${URL_POE2_CHARS}/${encodeURIComponent(charName)}`;
+    let urlFinal = `${URL_POE2_CHARS}`;
     let endpoints = [];
 
     if (BrowserWindow) {
-      log('info', `Iniciando captura Etapa 3 para "${charName}"`);
+      log('info', `Iniciando captura Etapa 3 para "${charName}"`, { charId });
       const resPoe2 = await new Promise((resolve) => {
         const win = new BrowserWindow({
           show: false,
@@ -1187,7 +1214,6 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
         const { capturados, desconectarDebugger } = anexarInterceptadorRede(win);
         let concluido = false;
         let visivel = false;
-        let clicou = false;
         let coletando = false;
         let timerOculto = null;
         let timerTotal = null;
@@ -1216,7 +1242,7 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
           resolve(out);
         };
 
-        const tentarAbrirPersonagem = async () => {
+        const executarColeta = async () => {
           if (coletando || concluido || win.isDestroyed()) return;
           const urlAtual = win.webContents.getURL() || '';
           const titulo = win.webContents.getTitle() || '';
@@ -1227,84 +1253,104 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
           if (!/^https:\/\/(www\.)?pathofexile2\.com\/my-account\/characters/i.test(urlAtual)) return;
 
           coletando = true;
-          log('info', `Página de personagens pronta para detalhes de "${charName}"`, { urlAtual });
+          log('info', `Sessão PoE 2 pronta para consultar internal-api de "${charName}"`, { charId });
+          await new Promise((r) => setTimeout(r, 800));
 
-          // Aguarda um pouco pelos XHR iniciais
-          await new Promise((r) => setTimeout(r, 1500));
+          const qName = encodeURIComponent(charName);
+          const qId = charId ? encodeURIComponent(charId) : null;
 
-          // Tenta clicar no link/card do personagem se ainda não houver itens capturados
-          if (!clicou && capturados.items.length === 0) {
-            clicou = true;
+          // Testa rotas /internal-api/ diretamente na origem pathofexile2.com (com cookies da partição persist:ggg)
+          const candidatas = [
+            `/internal-api/my-account/characters/${qName}?realm=poe2`,
+            ...(qId ? [`/internal-api/my-account/characters/${qId}?realm=poe2`] : []),
+            `/internal-api/my-account/characters/${qName}/items?realm=poe2`,
+            ...(qId ? [`/internal-api/my-account/characters/${qId}/items?realm=poe2`] : []),
+            `/internal-api/my-account/characters/${qName}/passives?realm=poe2`,
+            ...(qId ? [`/internal-api/my-account/characters/${qId}/passives?realm=poe2`] : []),
+            `/internal-api/character/poe2/${qName}`,
+          ];
+
+          const respostasApi = [];
+          for (const rota of candidatas) {
+            if (concluido || win.isDestroyed()) return;
             try {
-              const clicouInfo = await win.webContents.executeJavaScript(`
-                (() => {
-                  const alvo = ${JSON.stringify(charName)}.toLowerCase();
-                  // 1. Link direto para o personagem
-                  const links = Array.from(document.querySelectorAll('a[href*="character"], a[href*="/my-account/"]'));
-                  for (const a of links) {
-                    const txt = (a.innerText || '').trim().toLowerCase();
-                    const href = (a.getAttribute('href') || '').toLowerCase();
-                    if (txt.includes(alvo) || href.includes(encodeURIComponent(alvo)) || href.includes(alvo)) {
-                      a.click();
-                      return { clicou: true, tipo: 'link', href: a.getAttribute('href') };
-                    }
-                  }
-                  // 2. Card/botão contendo o nome exato do personagem
-                  const els = Array.from(document.querySelectorAll('button, [role="button"], [class*="character"], li, tr'));
-                  for (const el of els) {
-                    const txt = (el.innerText || '').trim().toLowerCase();
-                    if (txt && txt.length < 180 && txt.includes(alvo)) {
-                      el.click();
-                      return { clicou: true, tipo: 'elemento', tag: el.tagName };
-                    }
-                  }
-                  return { clicou: false };
+              const r = await win.webContents.executeJavaScript(`
+                (async () => {
+                  const res = await fetch(${JSON.stringify(rota)}, {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: { 'Accept': 'application/json, text/plain, */*' }
+                  });
+                  const text = await res.text();
+                  return { status: res.status, ok: res.ok, text };
                 })()
               `);
-              log('info', 'Tentativa de abrir personagem no PoE 2', clicouInfo);
-            } catch (e) {
-              log('warn', 'Erro ao tentar clicar no personagem', e.message);
-            }
-
-            // Aguarda XHR após clique (até 4.5s)
-            for (let i = 0; i < 9; i++) {
-              if (concluido || win.isDestroyed()) return;
+              log(r.ok ? 'info' : 'warn', `PoE2 internal-api ${rota} -> HTTP ${r.status}`, {
+                len: String(r.text || '').length,
+                amostra: String(r.text || '').slice(0, 180),
+              });
+              respostasApi.push({ rota, status: r.status });
+              if (r.ok && r.text) {
+                try {
+                  const json = JSON.parse(r.text);
+                  const it = encontrarItemsNoJson(json);
+                  if (it && it.length && it.length >= capturados.items.length) capturados.items = it;
+                  const sk = extrairSkillsDeJson(json);
+                  if (sk && sk.length && sk.length >= capturados.skills.length) capturados.skills = sk;
+                  const ps = extrairPassivasDeJson(json);
+                  if (ps && (!capturados.passivas || ps.total > capturados.passivas.total)) capturados.passivas = ps;
+                } catch {}
+              }
               if (capturados.items.length > 0 && capturados.passivas) break;
-              await new Promise((r) => setTimeout(r, 500));
+              await new Promise((resWait) => setTimeout(resWait, 300));
+            } catch (e) {
+              log('warn', `Erro fetch ${rota}`, e.message);
             }
           }
 
-          // Extrai o que estiver em __NEXT_DATA__ / scripts JSON caso XHR não tenha trazido tudo
-          let inlineRes = { items: [], skills: [], passivas: null, url: win.webContents.getURL() };
-          try {
-            inlineRes = await win.webContents.executeJavaScript(`
-              (() => {
-                const url = location.href;
-                const scripts = Array.from(document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__'));
-                const textos = scripts.map((s) => s.textContent || '').filter(Boolean);
-                return { url, title: document.title, scriptsCount: textos.length, textSample: (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 260) };
-              })()
-            `);
-          } catch {}
+          // Se ainda veio 0 itens, descobre as rotas /internal-api/ nos scripts já carregados da página para diagnóstico exato
+          let rotasDescobertas = [];
+          if (capturados.items.length === 0) {
+            try {
+              rotasDescobertas = await win.webContents.executeJavaScript(`
+                (async () => {
+                  const rotas = new Set();
+                  const links = Array.from(document.querySelectorAll('a[href]')).map((a) => a.getAttribute('href')).filter((h) => h && /character|account|stash|build/i.test(h));
+                  const scripts = Array.from(document.querySelectorAll('script[src]')).map((s) => s.src).filter((u) => /pathofexile2\\.com/i.test(u)).slice(0, 8);
+                  for (const src of scripts) {
+                    try {
+                      const txt = await (await fetch(src)).text();
+                      const m = txt.match(/internal-api\\/[a-zA-Z0-9_\\-\\/${'{}'}:.?=&]+/g) || [];
+                      for (const x of m) rotas.add(x.slice(0, 90));
+                    } catch {}
+                  }
+                  return { links: Array.from(new Set(links)).slice(0, 20), rotas: Array.from(rotas).slice(0, 40) };
+                })()
+              `);
+              log('info', 'Diagnóstico de rotas pathofexile2.com', rotasDescobertas);
+            } catch (e) {
+              log('warn', 'Falha no diagnóstico de rotas', e.message);
+            }
+          }
 
           finalizar({
             items: capturados.items,
             skills: capturados.skills,
             passivas: capturados.passivas,
             endpoints: capturados.endpoints,
-            url: inlineRes?.url || urlAtual,
-            title: inlineRes?.title || titulo,
-            amostra: inlineRes?.textSample || '',
+            respostasApi,
+            rotasDescobertas,
+            url: win.isDestroyed() ? urlAtual : win.webContents.getURL(),
           });
         };
 
-        win.webContents.on('did-finish-load', tentarAbrirPersonagem);
-        win.webContents.on('did-navigate-in-page', tentarAbrirPersonagem);
+        win.webContents.on('did-finish-load', executarColeta);
+        win.webContents.on('did-navigate-in-page', executarColeta);
         win.webContents.on('page-title-updated', (_e, titulo) => {
           const urlAtual = win.webContents.getURL() || '';
           if (ehCloudflare(titulo)) mostrar(`Cloudflare: ${titulo}`);
           else if (!ehUrlAuth(urlAtual) && /^https:\/\/(www\.)?pathofexile2\.com\/my-account\/characters/i.test(urlAtual)) {
-            tentarAbrirPersonagem();
+            executarColeta();
           }
         });
 
@@ -1348,51 +1394,9 @@ function criar({ pastaDados, safeStorage, fetchFn, BrowserWindow, session, logge
       endpoints = resPoe2.endpoints || [];
       if (resPoe2.erro) diag.push(resPoe2.erro);
       diag.push(`pathofexile2.com: ${items.length} item(ns), ${skills.length} skill(s), ${passivas ? `${passivas.total} passivas` : '0 passivas'}`);
-    }
-
-    // Fallback legado único para get-items / get-passive-skills (respeitando rate limit)
-    const accountHash = normalizarAccountHash(lerMeta().accountName || null);
-    const sid = carregarSessao();
-    if (items.length === 0 && accountHash && sid && sid !== 'POE2_SESSION' && Date.now() >= bloqueadoAte) {
-      const qAcc = encodeURIComponent(accountHash);
-      const qChar = encodeURIComponent(charName);
-      try {
-        const rItems = await browserFetch(`/character-window/get-items?accountName=${qAcc}&character=${qChar}&realm=poe2`);
-        if (rItems.ok) {
-          const json = JSON.parse(rItems.text);
-          const norm = encontrarItemsNoJson(json) || [];
-          if (norm.length) {
-            items = norm;
-            diag.push(`get-items (realm=poe2): ${items.length} item(ns)`);
-          } else {
-            diag.push('get-items (realm=poe2): 0 itens');
-          }
-        } else if (rItems.status === 429) {
-          const waitSec = Math.max(30, parseInt(rItems.retryAfter || '60', 10) || 60);
-          bloqueadoAte = Date.now() + waitSec * 1000;
-          salvarMeta({ bloqueadoAte });
-          diag.push(`get-items: HTTP 429 (aguarde ${waitSec}s)`);
-        } else {
-          diag.push(`get-items: HTTP ${rItems.status}`);
-        }
-      } catch (e) {
-        diag.push(`get-items: ${e.message}`);
-      }
-
-      if (!passivas && Date.now() >= bloqueadoAte) {
-        await new Promise((r) => setTimeout(r, 900));
-        try {
-          const rPass = await browserFetch(`/character-window/get-passive-skills?accountName=${qAcc}&character=${qChar}&realm=poe2`);
-          if (rPass.ok) {
-            const json = JSON.parse(rPass.text);
-            passivas = extrairPassivasDeJson(json);
-            if (passivas) diag.push(`get-passive-skills (realm=poe2): ${passivas.total} passivas`);
-            else diag.push('get-passive-skills (realm=poe2): 0 passivas');
-          } else {
-            diag.push(`get-passive-skills: HTTP ${rPass.status}`);
-          }
-        } catch (e) {
-          diag.push(`get-passive-skills: ${e.message}`);
+      if (Array.isArray(resPoe2.respostasApi)) {
+        for (const ra of resPoe2.respostasApi) {
+          diag.push(`${ra.rota} -> HTTP ${ra.status}`);
         }
       }
     }
