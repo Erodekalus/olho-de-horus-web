@@ -236,6 +236,41 @@ test('oauth-ggg salva client_id e gerencia status corretamente', () => {
   fs.rmSync(pasta, { recursive: true, force: true });
 });
 
+test('stash-manager cria/remove abas, salva itens e persiste em disco', () => {
+  const stashMod = require('../src/core/stash-manager.js');
+  const pasta = criarPastaTemp();
+  const mgr = stashMod.criar({ pastaDados: pasta, logger: null });
+
+  assert.equal(mgr.obter().abas.length, 4);
+  const st1 = mgr.criarAba('Waystones', '#64a6e8');
+  assert.equal(st1.abas.length, 5);
+  const abaId = st1.abaAtiva;
+
+  const st2 = mgr.adicionarItem({ name: 'Waystone (Tier 15)', slot: 'Outro', raridade: 'rare', ilvl: 82, explicitMods: ['+80% Waystone Drop Chance'] }, abaId);
+  assert.equal(st2.totalItens, 1);
+
+  // Recria instância para garantir persistência em disco
+  const mgr2 = stashMod.criar({ pastaDados: pasta, logger: null });
+  assert.equal(mgr2.obter().totalItens, 1);
+  const abaRecarregada = mgr2.obter().abas.find((a) => a.id === abaId);
+  assert.equal(abaRecarregada.itens.length, 1);
+
+  const st3 = mgr2.removerItem(abaId, abaRecarregada.itens[0].id);
+  assert.equal(st3.totalItens, 0);
+
+  fs.rmSync(pasta, { recursive: true, force: true });
+});
+
+test('stash-manager gera regex compacta para busca no Baú do PoE 2', () => {
+  const stashMod = require('../src/core/stash-manager.js');
+  const r = stashMod.gerarRegexBau({ texto: 'movement speed, spirit', raridade: 'rare', minIlvl: 82 });
+  assert.match(r.regex, /"movement speed"/);
+  assert.match(r.regex, /spirit/);
+  assert.match(r.regex, /rare/);
+  assert.equal(typeof r.comprimento, 'number');
+  assert.equal(typeof r.excedeLimitePoe2, 'boolean');
+});
+
 test('arquivos principais do renderer existem e não possuem erros de sintaxe', () => {
   const raiz = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(raiz, 'src/renderer/index.html'), 'utf8');
@@ -244,11 +279,15 @@ test('arquivos principais do renderer existem e não possuem erros de sintaxe', 
 
   assert.match(html, /id="conteudo"/);
   assert.match(html, /data-tab="personagem"/);
+  assert.match(html, /data-tab="baus"/);
   assert.match(html, /data-tab="habilidades"/);
   assert.match(html, /data-tab="passivas"/);
   assert.match(css, /\.item-tooltip/);
-  assert.match(css, /\.import-row/);
+  assert.match(css, /\.stash-tabs-bar/);
+  assert.match(css, /\.regex-bar/);
   assert.match(js, /importarPob2/);
   assert.match(js, /monitorarClipboard/);
+  assert.match(js, /stashCriarAba/);
+  assert.match(js, /stashGerarRegex/);
   assert.match(js, /conectarOAuth/);
 });

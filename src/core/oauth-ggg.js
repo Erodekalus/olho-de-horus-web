@@ -193,12 +193,33 @@ function criar({ pastaDados, safeStorage, fetchFn, shell, logger }) {
     return r.json();
   }
 
+  async function buscarStashesPoe2(league) {
+    const { clientId } = lerConfig();
+    const tok = lerToken();
+    if (!clientId || !tok || !tok.access_token || !league) return null;
+    const url = `${API_BASE}/stash/poe2/${encodeURIComponent(league)}`;
+    log('info', `Consultando baús via API oficial OAuth: ${url}`);
+    const r = await fetchFn(url, {
+      headers: {
+        Authorization: `Bearer ${tok.access_token}`,
+        Accept: 'application/json',
+        'User-Agent': `OAuth ${clientId}/1.0.0 (contact: olho-de-horus)`,
+      },
+    });
+    if (!r.ok) {
+      log('warn', `API OAuth stashes retornou HTTP ${r.status}`);
+      return null;
+    }
+    return r.json();
+  }
+
   return {
     obterStatus,
     salvarClientId,
     iniciarLogin,
     desconectar,
     buscarPersonagemPoe2,
+    buscarStashesPoe2,
   };
 }
 

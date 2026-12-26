@@ -29,8 +29,27 @@
     collapsed: false,
     filtro: '',
     itemFocado: null,
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '0.3.0' },
-    conta: { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {} },
+    stashFiltro: '',
+    stashRaridade: 'todas',
+    stashMinIlvl: '',
+    stashItemFocado: null,
+    stashRegexRes: null,
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.0.0' },
+    conta: {
+      conectado: false,
+      carregando: false,
+      carregandoDetalhes: false,
+      erro: null,
+      erroDetalhes: null,
+      chars: [],
+      selecionado: null,
+      detalhes: {},
+      buildsLocais: [],
+      monitorClipboard: false,
+      destinoClipboard: 'personagem',
+      oauth: { clientId: '', conectado: false },
+      stash: { abaAtiva: 'geral', abas: [], totalItens: 0 },
+    },
     logs: { linhas: [], caminho: '' },
   };
 
@@ -87,22 +106,58 @@
     const ativo = charAtivo();
 
     if (state.tab === 'inicio') {
+      const detAtivo = (ativo && c.detalhes && c.detalhes[ativo.name]) || null;
+      const statsAtivo = detAtivo && detAtivo.stats ? detAtivo.stats : null;
+      const totalStash = (c.stash && c.stash.totalItens) || 0;
+      const alertas = [];
+      if (statsAtivo) {
+        if (statsAtivo.fireRes != null && statsAtivo.fireRes < 75) alertas.push(`Resistência a Fogo em ${statsAtivo.fireRes}% (meta: 75%)`);
+        if (statsAtivo.coldRes != null && statsAtivo.coldRes < 75) alertas.push(`Resistência a Frio em ${statsAtivo.coldRes}% (meta: 75%)`);
+        if (statsAtivo.lightningRes != null && statsAtivo.lightningRes < 75) alertas.push(`Resistência a Raio em ${statsAtivo.lightningRes}% (meta: 75%)`);
+        if (statsAtivo.chaosRes != null && statsAtivo.chaosRes < 0) alertas.push(`Resistência a Caos negativa (${statsAtivo.chaosRes}%)`);
+      }
+      if (detAtivo && Array.isArray(detAtivo.items) && detAtivo.items.length < 9) {
+        alertas.push(`${detAtivo.items.length}/10 slots preenchidos na aba Personagem`);
+      }
+
       root.innerHTML = `
         <div class="page-header">
           <div>
             <h1 class="page-title">Início</h1>
-            <p class="page-sub">Buscador oficial de conta GGG em overlay para Path of Exile 2.</p>
+            <p class="page-sub">Assistente Overlay completo para Path of Exile 2 — Conta GGG, Build PoB2, Ctrl+C e Baús.</p>
           </div>
-          ${c.conectado
-            ? `<button id="btn-go-conta" class="btn-gold-solid">Ver personagens (${c.chars.length}) →</button>`
-            : `<button id="btn-login-hero" class="btn-gold-solid">Conectar conta GGG →</button>`}
+          <div style="display:flex;gap:8px">
+            ${c.conectado
+              ? `<button id="btn-go-personagem" class="btn-gold-solid">Abrir Personagem →</button>`
+              : `<button id="btn-login-hero" class="btn-gold-solid">Conectar conta GGG →</button>`}
+          </div>
         </div>
 
         <div class="home-grid">
-          <div class="hero-card">
-            <div class="hero-kicker">${c.conectado ? 'CONTA GGG CONECTADA' : 'ETAPA 2 · LOGIN & LISTAGEM'}</div>
-            <div class="hero-title">${ativo ? esc(ativo.name) : 'Buscador de Conta GGG'}</div>
-            <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'Standard')}` : 'Entre com sua conta oficial do pathofexile.com para listar todos os seus personagens.'}</p>
+          <div class="col-stack">
+            <div class="hero-card">
+              <div class="hero-kicker">${c.conectado ? 'OLHO DE HORUS · PRONTO PARA JOGAR' : 'CONECTE SUA CONTA GGG'}</div>
+              <div class="hero-title">${ativo ? esc(ativo.name) : 'Assistente PoE 2'}</div>
+              <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'PoE 2')}` : 'Entre com sua conta oficial do pathofexile2.com para listar personagens e acompanhar sua build.'}</p>
+              <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+                <button id="btn-go-conta" class="btn-outline">Personagens (${(c.chars || []).length})</button>
+                <button id="btn-go-baus" class="btn-outline">Baús (${totalStash} itens)</button>
+                <button id="btn-toggle-clip" class="${c.monitorClipboard ? 'pill-btn locked' : 'btn-outline'}">${c.monitorClipboard ? '🟢 Ctrl+C Ativo' : '📋 Ativar Ctrl+C'}</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-kicker">DIAGNÓSTICO RÁPIDO DA BUILD</div>
+              ${!detAtivo ? `
+                <p class="page-sub">Importe sua build do <b>Path of Building 2</b> ou copie itens com <b>Ctrl+C</b> na aba Personagem para ativar o diagnóstico de resistências e slots.</p>
+              ` : alertas.length ? `
+                <div style="display:flex;flex-direction:column;gap:6px;font-size:12px">
+                  ${alertas.map((a) => `<div style="color:var(--gold)">⚠ ${esc(a)}</div>`).join('')}
+                </div>
+              ` : `
+                <div style="color:var(--green);font-size:12px;font-weight:600">✓ Resistências elementais e equipamentos principais em dia!</div>
+              `}
+            </div>
           </div>
 
           <div class="col-stack">
@@ -112,7 +167,10 @@
                 ${c.conectado ? `Conectada · ${c.chars.length} personagem(ns)` : 'Desconectada'}
               </div>
               <div style="font-size:12px;color:var(--muted)">
-                ${c.conectado && ativo ? `Selecionado: ${esc(ativo.name)}` : 'Nenhuma senha salva — usa sessão oficial GGG.'}
+                ${c.conectado && c.accountName ? `Conta: ${esc(c.accountName)}` : 'Nenhuma senha salva — sessão oficial GGG.'}
+              </div>
+              <div style="font-size:11px;color:var(--muted);margin-top:6px">
+                PoB2 locais: <b>${(c.buildsLocais || []).length}</b> · OAuth 2.1: <b>${c.oauth && c.oauth.conectado ? 'Ativo' : 'Opcional'}</b>
               </div>
             </div>
 
@@ -340,15 +398,124 @@
     }
 
     if (state.tab === 'baus') {
+      const stash = c.stash || { abaAtiva: 'geral', abas: [], totalItens: 0 };
+      const abas = Array.isArray(stash.abas) ? stash.abas : [];
+      const abaAtual = abas.find((a) => a.id === stash.abaAtiva) || abas[0] || { id: 'geral', nome: 'Geral', itens: [] };
+      const qStash = (state.stashFiltro || '').trim().toLowerCase();
+      const rarFiltro = state.stashRaridade || 'todas';
+      const minIlvl = parseInt(state.stashMinIlvl || '0', 10) || 0;
+
+      const itensFiltrados = (abaAtual.itens || []).filter((it) => {
+        if (rarFiltro !== 'todas' && String(it.raridade || '').toLowerCase() !== rarFiltro) return false;
+        if (minIlvl > 0 && (Number(it.ilvl || 0) < minIlvl)) return false;
+        if (!qStash) return true;
+        const bloco = [
+          it.name,
+          it.typeLine,
+          it.slot,
+          ...(it.implicitMods || []),
+          ...(it.explicitMods || []),
+          ...(it.runeMods || []),
+        ].join(' ').toLowerCase();
+        return bloco.includes(qStash);
+      });
+
+      const itemBauFocado = (state.stashItemFocado && itensFiltrados.find((i) => i.id === state.stashItemFocado)) || itensFiltrados[0] || null;
+      const modoBauAtivo = c.monitorClipboard && c.destinoClipboard === 'bau';
+
       root.innerHTML = `
         <div class="page-header">
           <div>
             <h1 class="page-title">Baús (Stash)</h1>
-            <p class="page-sub">Abas do baú e itens guardados da conta GGG (Etapa 4).</p>
+            <p class="page-sub">${stash.totalItens || 0} item(ns) catalogados em ${abas.length} aba(s) · Busca instantânea e gerador de Regex PoE 2.</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="btn-stash-clip-toggle" class="${modoBauAtivo ? 'pill-btn locked' : 'btn-gold-solid'}">${modoBauAtivo ? '🟢 Capturando Ctrl+C → Baú' : '📦 Capturar Ctrl+C no Baú'}</button>
+            <button id="btn-stash-clip-once" class="btn-outline">Ler Ctrl+C</button>
+            <button id="btn-stash-oauth" class="btn-outline">Sincronizar OAuth</button>
           </div>
         </div>
-        <div class="card"><p class="page-sub">A leitura de baús será ativada na Etapa 4.</p></div>
+
+        ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
+
+        <div class="card">
+          <div class="card-kicker">ABAS DO BAÚ</div>
+          <div class="stash-tabs-bar">
+            ${abas.map((a) => `
+              <button class="stash-tab-pill ${a.id === abaAtual.id ? 'active' : ''}" data-stash-tab="${esc(a.id)}" style="--tab-cor:${esc(a.cor || '#e8c882')}">
+                <span class="stash-dot"></span>
+                <span>${esc(a.nome)}</span>
+                <small>${(a.itens || []).length}</small>
+              </button>
+            `).join('')}
+          </div>
+          <div class="import-row" style="margin-top:10px">
+            <input id="input-nova-aba" class="text-input" type="text" placeholder="Nome de uma nova aba (ex.: Joias, Waystones, Anéis)..." />
+            <button id="btn-criar-aba" class="btn-outline">+ Nova aba</button>
+            ${abas.length > 1 ? `<button id="btn-remover-aba" class="btn-outline" title="Remover aba atual">Excluir aba</button>` : ''}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">BUSCA NO BAÚ & GERADOR DE REGEX POE 2 (MÁX. 50 CARACTERES)</div>
+          <div class="import-row" style="flex-wrap:wrap">
+            <input id="input-stash-filtro" class="text-input" type="text" value="${esc(state.stashFiltro)}" placeholder="Filtrar por nome, base ou mod (ex.: movement speed, fire resistance, spirit)..." />
+            <select id="select-stash-rar" class="text-input" style="max-width:130px">
+              <option value="todas" ${rarFiltro === 'todas' ? 'selected' : ''}>Todas rar.</option>
+              <option value="unique" ${rarFiltro === 'unique' ? 'selected' : ''}>Único</option>
+              <option value="rare" ${rarFiltro === 'rare' ? 'selected' : ''}>Raro</option>
+              <option value="magic" ${rarFiltro === 'magic' ? 'selected' : ''}>Mágico</option>
+              <option value="normal" ${rarFiltro === 'normal' ? 'selected' : ''}>Normal</option>
+              <option value="currency" ${rarFiltro === 'currency' ? 'selected' : ''}>Moeda</option>
+            </select>
+            <input id="input-stash-ilvl" class="text-input" style="max-width:95px" type="number" min="0" max="100" value="${esc(state.stashMinIlvl)}" placeholder="iLvl mín" />
+            <button id="btn-gerar-regex" class="btn-outline">Gerar Regex</button>
+          </div>
+          ${state.stashRegexRes && state.stashRegexRes.regex ? `
+            <div class="regex-bar">
+              <code>${esc(state.stashRegexRes.regex)}</code>
+              <span class="regex-len ${state.stashRegexRes.excedeLimitePoe2 ? 'warn' : ''}">${state.stashRegexRes.comprimento}/50 chars</span>
+              <button id="btn-copiar-regex" class="btn-gold-solid" style="padding:5px 10px;font-size:11px">Copiar Regex</button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">ITENS EM "${esc(abaAtual.nome)}" (${itensFiltrados.length})</div>
+          ${itensFiltrados.length ? `
+            <div class="stash-grid">
+              <div class="slot-table">
+                ${itensFiltrados.map((it) => `
+                  <button class="slot-row slot-btn ${itemBauFocado && itemBauFocado.id === it.id ? 'active' : ''}" data-stash-item="${esc(it.id)}">
+                    <span class="slot-name">${esc(it.slot || 'Item')}</span>
+                    <span class="slot-item rar-txt-${esc(it.raridade || 'normal')}">${esc(it.name)}${it.typeLine ? ` <span class="slot-type">${esc(it.typeLine)}</span>` : ''}</span>
+                    <span class="slot-mods">${it.ilvl ? `iLvl ${it.ilvl}` : `${(it.explicitMods || []).length} mod`}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div>
+                ${itemBauFocado ? `
+                  <div class="item-tooltip rar-${esc(itemBauFocado.raridade || 'normal')}">
+                    <div class="tt-head">
+                      <div>
+                        <div class="tt-name">${esc(itemBauFocado.name)}</div>
+                        ${itemBauFocado.typeLine ? `<div class="tt-type">${esc(itemBauFocado.typeLine)}</div>` : ''}
+                      </div>
+                      <button id="btn-del-stash-item" class="btn-outline" data-aba-id="${esc(abaAtual.id)}" data-item-id="${esc(itemBauFocado.id)}" style="padding:3px 8px;font-size:11px">Remover</button>
+                    </div>
+                    ${itemBauFocado.propriedades && itemBauFocado.propriedades.length ? `<div class="tt-sec">${itemBauFocado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
+                    ${itemBauFocado.implicitMods && itemBauFocado.implicitMods.length ? `<div class="tt-sec tt-imp">${itemBauFocado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                    ${itemBauFocado.runeMods && itemBauFocado.runeMods.length ? `<div class="tt-sec tt-enc">${itemBauFocado.runeMods.map((m) => `<div>${esc(m)} (runa)</div>`).join('')}</div>` : ''}
+                    ${itemBauFocado.explicitMods && itemBauFocado.explicitMods.length ? `<div class="tt-sec tt-exp">${itemBauFocado.explicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                    ${itemBauFocado.corrupted ? `<div class="tt-corrupt">Corrompido</div>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          ` : `<p class="page-sub">Nenhum item nesta aba${qStash ? ' para esse filtro' : ''}. Ative <b>Capturar Ctrl+C no Baú</b> e aperte <b>Ctrl+C</b> sobre itens no seu baú do PoE 2 para catalogá-los aqui.</p>`}
+        </div>
       `;
+      bindEvents();
       return;
     }
 
@@ -359,9 +526,9 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">Habilidades</h1>
-            <p class="page-sub">${ativo ? `Gemas ativas e de suporte de ${esc(ativo.name)}.` : 'Selecione um personagem na aba Minha Conta.'}</p>
+            <p class="page-sub">${ativo ? `Gemas ativas e de suporte de ${esc(ativo.name)}.` : 'Selecione um personagem ou importe uma build do PoB2.'}</p>
           </div>
-          ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar habilidades')}</button>` : ''}
+          <button id="btn-go-personagem" class="btn-gold-solid">Importar via PoB2 →</button>
         </div>
         ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
         <div class="card">
@@ -372,7 +539,7 @@
                 <div class="skill-group">
                   <div class="skill-head">
                     <b>${esc(grp.origem || 'Skill')}</b>
-                    <span class="skill-slot">${esc(grp.slot || '')}</span>
+                    <span class="skill-slot">${esc(grp.slot || '')} · ${(grp.gemas || []).length} gema(s)</span>
                   </div>
                   <div class="gem-row">
                     ${(grp.gemas || []).map((g) => `
@@ -386,7 +553,7 @@
                 </div>
               `).join('')}
             </div>
-          ` : `<p class="page-sub">${det ? 'Nenhuma habilidade retornada ainda para este personagem. Verifique os endpoints XHR na aba <b>Logs (Back)</b>.' : 'Clique em <b>Carregar habilidades</b> para buscar as gemas do personagem selecionado.'}</p>`}
+          ` : `<p class="page-sub">Importe sua build na aba <b>Personagem</b> (via Path of Building 2 ou link <code>pobb.in</code>) para listar todas as suas habilidades e suportes.</p>`}
         </div>
       `;
       bindEvents();
@@ -400,11 +567,11 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">Árvore Passiva</h1>
-            <p class="page-sub">${ativo ? `Pontos alocados e destaques de ${esc(ativo.name)}.` : 'Selecione um personagem na aba Minha Conta.'}</p>
+            <p class="page-sub">${ativo ? `Pontos alocados e destaques de ${esc(ativo.name)}.` : 'Selecione um personagem ou importe uma build do PoB2.'}</p>
           </div>
           <div style="display:flex;gap:8px">
-            ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar passivas')}</button>` : ''}
-            ${det && det.url ? `<button id="btn-open-poe2" class="btn-outline">Abrir no site</button>` : ''}
+            <button id="btn-go-personagem" class="btn-outline">Importar PoB2</button>
+            <button id="btn-open-tree" class="btn-gold-solid">Abrir Árvore Oficial PoE 2</button>
           </div>
         </div>
         ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
@@ -423,7 +590,7 @@
               </div>
             ` : `<p class="page-sub">Foram encontrados <b>${pass.total}</b> nós alocados (IDs salvos em cache).</p>`}
             ${pass.hashes && pass.hashes.length ? `<div class="hash-box">${esc(pass.hashes.slice(0, 60).join(', '))}${pass.hashes.length > 60 ? ` … (+${pass.hashes.length - 60})` : ''}</div>` : ''}
-          ` : `<p class="page-sub">${det ? 'Nenhuma informação de passivas retornada ainda. Verifique os endpoints XHR na aba <b>Logs (Back)</b>.' : 'Clique em <b>Carregar passivas</b> para buscar a árvore do personagem selecionado.'}</p>`}
+          ` : `<p class="page-sub">Importe sua build na aba <b>Personagem</b> (via Path of Building 2 ou link <code>pobb.in</code>) para visualizar seus pontos alocados e joias.</p>`}
         </div>
       `;
       bindEvents();
@@ -508,8 +675,147 @@
     if (btnLogin) btnLogin.onclick = conectar;
     const btnGoConta = document.getElementById('btn-go-conta');
     if (btnGoConta) btnGoConta.onclick = () => { state.tab = 'conta'; render(); };
+    const btnGoPers = document.getElementById('btn-go-personagem');
+    if (btnGoPers) btnGoPers.onclick = () => { state.tab = 'personagem'; render(); };
+    const btnGoBaus = document.getElementById('btn-go-baus');
+    if (btnGoBaus) btnGoBaus.onclick = () => { state.tab = 'baus'; render(); };
+    const btnOpenTree = document.getElementById('btn-open-tree');
+    if (btnOpenTree) btnOpenTree.onclick = () => contaBridge.abrirUrl('https://pathofexile2.com/game/passive-skill-tree');
     const btnIrConta = document.getElementById('btn-ir-conta');
     if (btnIrConta) btnIrConta.onclick = () => { state.tab = 'conta'; render(); };
+
+    // Eventos da aba Baús (Stash)
+    document.querySelectorAll('[data-stash-tab]').forEach((el) => {
+      el.onclick = async () => {
+        state.stashItemFocado = null;
+        const res = await contaBridge.stashSelecionarAba(el.dataset.stashTab);
+        aplicarEstadoConta(res);
+        render();
+      };
+    });
+
+    const btnCriarAba = document.getElementById('btn-criar-aba');
+    if (btnCriarAba) {
+      btnCriarAba.onclick = async () => {
+        const inp = document.getElementById('input-nova-aba');
+        const nome = inp ? inp.value.trim() : '';
+        if (!nome) return;
+        const res = await contaBridge.stashCriarAba(nome, '#64a6e8');
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnRemoverAba = document.getElementById('btn-remover-aba');
+    if (btnRemoverAba) {
+      btnRemoverAba.onclick = async () => {
+        const abaId = state.conta.stash && state.conta.stash.abaAtiva;
+        if (!abaId) return;
+        const res = await contaBridge.stashRemoverAba(abaId);
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnStashClipToggle = document.getElementById('btn-stash-clip-toggle');
+    if (btnStashClipToggle) {
+      btnStashClipToggle.onclick = async () => {
+        const ativoBau = state.conta.monitorClipboard && state.conta.destinoClipboard === 'bau';
+        if (ativoBau) {
+          const res = await contaBridge.monitorarClipboard(false);
+          aplicarEstadoConta(res);
+        } else {
+          await contaBridge.definirDestinoClipboard('bau');
+          const res = await contaBridge.monitorarClipboard(true);
+          aplicarEstadoConta(res);
+        }
+        render();
+      };
+    }
+
+    const btnStashClipOnce = document.getElementById('btn-stash-clip-once');
+    if (btnStashClipOnce) {
+      btnStashClipOnce.onclick = async () => {
+        const res = await contaBridge.lerClipboardAgora('bau');
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnStashOAuth = document.getElementById('btn-stash-oauth');
+    if (btnStashOAuth) {
+      btnStashOAuth.onclick = async () => {
+        const res = await contaBridge.stashSincronizarOAuth();
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const inpStashFiltro = document.getElementById('input-stash-filtro');
+    if (inpStashFiltro) {
+      inpStashFiltro.oninput = (e) => {
+        state.stashFiltro = e.target.value;
+        render();
+        const novo = document.getElementById('input-stash-filtro');
+        if (novo) { novo.focus(); novo.setSelectionRange(novo.value.length, novo.value.length); }
+      };
+    }
+
+    const selStashRar = document.getElementById('select-stash-rar');
+    if (selStashRar) {
+      selStashRar.onchange = (e) => {
+        state.stashRaridade = e.target.value;
+        render();
+      };
+    }
+
+    const inpStashIlvl = document.getElementById('input-stash-ilvl');
+    if (inpStashIlvl) {
+      inpStashIlvl.oninput = (e) => {
+        state.stashMinIlvl = e.target.value;
+        render();
+      };
+    }
+
+    const btnGerarRegex = document.getElementById('btn-gerar-regex');
+    if (btnGerarRegex) {
+      btnGerarRegex.onclick = async () => {
+        state.stashRegexRes = await contaBridge.stashGerarRegex({
+          texto: state.stashFiltro,
+          raridade: state.stashRaridade,
+          minIlvl: parseInt(state.stashMinIlvl || '0', 10) || 0,
+        });
+        render();
+      };
+    }
+
+    const btnCopiarRegex = document.getElementById('btn-copiar-regex');
+    if (btnCopiarRegex) {
+      btnCopiarRegex.onclick = () => {
+        if (state.stashRegexRes && state.stashRegexRes.regex) {
+          navigator.clipboard?.writeText(state.stashRegexRes.regex).catch(() => {});
+          btnCopiarRegex.textContent = 'Copiado!';
+          setTimeout(() => { btnCopiarRegex.textContent = 'Copiar Regex'; }, 1400);
+        }
+      };
+    }
+
+    document.querySelectorAll('[data-stash-item]').forEach((el) => {
+      el.onclick = () => {
+        state.stashItemFocado = el.dataset.stashItem;
+        render();
+      };
+    });
+
+    const btnDelStashItem = document.getElementById('btn-del-stash-item');
+    if (btnDelStashItem) {
+      btnDelStashItem.onclick = async () => {
+        const res = await contaBridge.stashRemoverItem(btnDelStashItem.dataset.abaId, btnDelStashItem.dataset.itemId);
+        state.stashItemFocado = null;
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
 
     const btnRefresh = document.getElementById('btn-refresh-chars');
     if (btnRefresh) btnRefresh.onclick = async () => {
@@ -535,28 +841,6 @@
         render();
       };
     });
-
-    const btnLoadDet = document.getElementById('btn-load-detalhes');
-    if (btnLoadDet) {
-      btnLoadDet.onclick = async () => {
-        const ativo = charAtivo();
-        if (!ativo) return;
-        btnLoadDet.disabled = true;
-        btnLoadDet.textContent = 'Carregando…';
-        const res = await contaBridge.obterDetalhes(ativo.name, true);
-        aplicarEstadoConta(res);
-        render();
-      };
-    }
-
-    const btnOpenPoe2 = document.getElementById('btn-open-poe2');
-    if (btnOpenPoe2) {
-      btnOpenPoe2.onclick = () => {
-        const ativo = charAtivo();
-        const det = (ativo && state.conta.detalhes && state.conta.detalhes[ativo.name]) || null;
-        if (det && det.url) contaBridge.abrirUrl(det.url);
-      };
-    }
 
     const btnImportPob2 = document.getElementById('btn-import-pob2');
     if (btnImportPob2) {
@@ -741,7 +1025,21 @@
 
   // Sem dados de exemplo: fora do Electron, informa que a conexão real ocorre no app Windows (.exe)
   function criarFallbackConta() {
-    const vazio = { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {}, buildsLocais: [], monitorClipboard: false, oauth: { clientId: '', conectado: false } };
+    const vazio = {
+      conectado: false,
+      carregando: false,
+      carregandoDetalhes: false,
+      erro: null,
+      erroDetalhes: null,
+      chars: [],
+      selecionado: null,
+      detalhes: {},
+      buildsLocais: [],
+      monitorClipboard: false,
+      destinoClipboard: 'personagem',
+      oauth: { clientId: '', conectado: false },
+      stash: { abaAtiva: 'geral', abas: [{ id: 'geral', nome: 'Geral', cor: '#e8c882', itens: [] }], totalItens: 0 },
+    };
     return {
       obter: () => Promise.resolve({ ...vazio }),
       conectar: () => Promise.resolve({
@@ -757,6 +1055,15 @@
       importarPob2: () => Promise.resolve({ ...vazio }),
       lerClipboardAgora: () => Promise.resolve({ ...vazio }),
       monitorarClipboard: () => Promise.resolve({ ...vazio }),
+      definirDestinoClipboard: () => Promise.resolve({ ...vazio }),
+      removerItemEquipado: () => Promise.resolve({ ...vazio }),
+      stashObter: () => Promise.resolve({ ...vazio.stash }),
+      stashSelecionarAba: () => Promise.resolve({ ...vazio }),
+      stashCriarAba: () => Promise.resolve({ ...vazio }),
+      stashRemoverAba: () => Promise.resolve({ ...vazio }),
+      stashRemoverItem: () => Promise.resolve({ ...vazio }),
+      stashGerarRegex: ({ texto = '' } = {}) => Promise.resolve({ regex: String(texto || '').trim(), comprimento: String(texto || '').trim().length, excedeLimitePoe2: false }),
+      stashSincronizarOAuth: () => Promise.resolve({ ...vazio }),
       salvarOAuthClientId: () => Promise.resolve({ ...vazio }),
       conectarOAuth: () => Promise.resolve({ ...vazio }),
       desconectarOAuth: () => Promise.resolve({ ...vazio }),

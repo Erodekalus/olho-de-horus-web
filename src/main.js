@@ -8,6 +8,7 @@ const loggerMod = require('./core/logger.js');
 const pob2Mod = require('./core/pob2-parser.js');
 const clipMod = require('./core/item-clipboard.js');
 const oauthMod = require('./core/oauth-ggg.js');
+const stashMod = require('./core/stash-manager.js');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
@@ -168,6 +169,11 @@ function iniciar() {
       logger,
     });
 
+    const stashMgr = stashMod.criar({
+      pastaDados: PASTA_DADOS,
+      logger,
+    });
+
     const estadoConta = {
       conectado: contaGgg.estaConectado(),
       carregando: false,
@@ -181,8 +187,10 @@ function iniciar() {
       detalhes: {},
       buildsLocais: pob2Mod.listarBuildsLocais(),
       monitorClipboard: false,
+      destinoClipboard: 'personagem',
       ultimoItemClipboard: null,
       oauth: oauthGgg.obterStatus(),
+      stash: stashMgr.obter(),
     };
 
     let timerClipboard = null;
@@ -202,9 +210,18 @@ function iniciar() {
       } catch {}
     }
 
-    function aplicarItemClipboard(texto) {
+    function aplicarItemClipboard(texto, destinoForcado = null) {
       const item = clipMod.parsearTextoItemPoe(texto);
       if (!item) return null;
+      const destino = destinoForcado || estadoConta.destinoClipboard || 'personagem';
+
+      if (destino === 'bau') {
+        estadoConta.stash = stashMgr.adicionarItem(item);
+        estadoConta.ultimoItemClipboard = `Baú: ${item.name}`;
+        enviarConta();
+        return item;
+      }
+
       const alvo = estadoConta.selecionado || (estadoConta.chars[0] && estadoConta.chars[0].name) || 'Personagem';
       const atual = estadoConta.detalhes[alvo] || {
         charName: alvo,
@@ -427,10 +444,10 @@ function iniciar() {
       return { ...estadoConta };
     });
 
-    ipcMain.handle('clip:ler-agora', () => {
+    ipcMain.handle('clip:ler-agora', (_e, destino) => {
       estadoConta.erroDetalhes = null;
       const txt = clipboard.readText() || '';
-      const item = aplicarItemClipboard(txt);
+      const item = aplicarItemClipboard(txt, destino || null);
       if (!item) {
         estadoConta.erroDetalhes = 'A área de transferência não contém um item do PoE 2. Passe o mouse sobre um item no jogo e aperte Ctrl+C.';
         enviarConta();
@@ -439,6 +456,83 @@ function iniciar() {
     });
 
     ipcMain.handle('clip:monitorar', (_e, ativo) => definirMonitorClipboard(ativo));
+
+    ipcMain.handle('clip:definir-destino', (_e, destino) => {
+      estadoConta.destinoClipboard = destino === 'bau' ? 'bau' : 'personagem';
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('detalhes:remover-item', (_e, itemKey) => {
+      const alvo = estadoConta.selecionado;
+      if (alvo && estadoConta.detalhes[alvo]) {
+        const det = estadoConta.detalhes[alvo];
+        const novaLista = (det.items || []).filter((it) => (it.id || `${it.slot}:${it.name}`) !== itemKey);
+        const novoDet = { ...det, items: novaLista, atualizadoEm: Date.now() };
+        estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: novoDet };
+        salvarDetalhesLocal(alvo, novoDet);
+        enviarConta();
+      }
+      return { ...estadoConta };
+    });
+
+    // ---------- Etapa 4: Baús (Stash) ----------
+    ipcMain.handle('stash:obter', () => stashMgr.obter());
+
+    ipcMain.handle('stash:selecionar-aba', (_e, id) => {
+      estadoConta.stash = stashMgr.selecionarAba(id);
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('stash:criar-aba', (_e, nome, cor) => {
+      estadoConta.erroDetalhes = null;
+      try {
+        estadoConta.stash = stashMgr.criarAba(nome, cor);
+      } catch (e) {
+        estadoConta.erroDetalhes = e.message;
+      }
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('stash:remover-aba', (_e, id) => {
+      estadoConta.erroDetalhes = null;
+      try {
+        estadoConta.stash = stashMgr.removerAba(id);
+      } catch (e) {
+        estadoConta.erroDetalhes = e.message;
+      }
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('stash:remover-item', (_e, abaId, itemId) => {
+      estadoConta.stash = stashMgr.removerItem(abaId, itemId);
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('stash:gerar-regex', (_e, opts) => stashMod.gerarRegexBau(opts));
+
+    ipcMain.handle('stash:sincronizar-oauth', async () => {
+      estadoConta.erroDetalhes = null;
+      if (!oauthGgg.obterStatus().conectado) {
+        estadoConta.erroDetalhes = 'Conecte o OAuth 2.1 oficial em Configurações para sincronizar baús direto da GGG, ou use a captura Ctrl+C.';
+        enviarConta();
+        return { ...estadoConta };
+      }
+      const ch = estadoConta.chars.find((x) => x.name === estadoConta.selecionado) || estadoConta.chars[0];
+      const liga = (ch && ch.league) || 'Standard';
+      const res = await oauthGgg.buscarStashesPoe2(liga);
+      if (res && Array.isArray(res.stashes)) {
+        estadoConta.stash = stashMgr.mesclarAbasOAuth(res.stashes);
+      } else {
+        estadoConta.erroDetalhes = `Não foi possível carregar baús OAuth da liga "${liga}".`;
+      }
+      enviarConta();
+      return { ...estadoConta };
+    });
 
     ipcMain.handle('oauth:salvar-client-id', (_e, clientId) => {
       estadoConta.oauth = oauthGgg.salvarClientId(clientId);
