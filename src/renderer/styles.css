@@ -637,3 +637,23 @@ kbd {
   word-break: break-word;
   user-select: text;
 }
+
+.import-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.text-input {
+  flex: 1;
+  background: #0b0c0f;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.text-input:focus {
+  border-color: var(--border-gold);
+}
+

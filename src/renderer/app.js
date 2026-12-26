@@ -189,6 +189,8 @@
       const det = (ativo && c.detalhes && c.detalhes[ativo.name]) || null;
       const items = (det && Array.isArray(det.items)) ? det.items : [];
       const passivas = (det && det.passivas) || null;
+      const stats = (det && det.stats) || null;
+      const buildsLocais = Array.isArray(c.buildsLocais) ? c.buildsLocais : [];
       const porSlot = {};
       for (const it of items) {
         if (!porSlot[it.slot]) porSlot[it.slot] = it;
@@ -222,10 +224,11 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">${ativo ? esc(ativo.name) : 'Personagem'}</h1>
-            <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'PoE 2')}` : 'Selecione um personagem na aba Minha Conta.'}</p>
+            <p class="page-sub">${ativo ? `${esc(ativo.class || 'Classe')} · Nível ${ativo.level || '?'} · Liga ${esc(ativo.league || 'PoE 2')}` : 'Selecione um personagem ou importe uma build do Path of Building 2.'}</p>
           </div>
           <div style="display:flex;gap:8px">
-            ${ativo ? `<button id="btn-load-detalhes" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Carregando…' : (det ? 'Atualizar dados' : 'Carregar equipamentos')}</button>` : ''}
+            <button id="btn-toggle-clip" class="${c.monitorClipboard ? 'pill-btn locked' : 'btn-outline'}">${c.monitorClipboard ? '🟢 Ctrl+C Ativo' : '📋 Monitorar Ctrl+C'}</button>
+            <button id="btn-read-clip" class="btn-outline" title="Lê o item que você acabou de copiar com Ctrl+C no PoE 2">Ler Ctrl+C</button>
             <button id="btn-ir-conta" class="btn-outline">Trocar…</button>
           </div>
         </div>
@@ -233,75 +236,103 @@
         ${c.erroDetalhes ? `<div class="err-banner">⚠ ${esc(c.erroDetalhes)}</div>` : ''}
 
         <div class="metrics-strip">
-          <div class="metric-cell"><div class="metric-lbl">NÍVEL</div><div class="metric-val">${ativo ? esc(ativo.level) : '—'}</div></div>
-          <div class="metric-cell"><div class="metric-lbl">ITENS EQUIP.</div><div class="metric-val">${det ? items.length : '—'}</div></div>
-          <div class="metric-cell"><div class="metric-lbl">HABILIDADES</div><div class="metric-val">${det ? (det.skills || []).length : '—'}</div></div>
-          <div class="metric-cell"><div class="metric-lbl">PASSIVAS</div><div class="metric-val">${passivas ? passivas.total : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">NÍVEL</div><div class="metric-val">${ativo ? esc(ativo.level) : (det && det.level ? det.level : '—')}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">${stats && stats.life ? 'VIDA' : 'ITENS EQUIP.'}</div><div class="metric-val">${stats && stats.life ? stats.life.toLocaleString('pt-BR') : (det ? items.length : '—')}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">${stats && stats.energyShield ? 'ESCUDO' : 'HABILIDADES'}</div><div class="metric-val">${stats && stats.energyShield ? stats.energyShield.toLocaleString('pt-BR') : (det ? (det.skills || []).length : '—')}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">${stats && stats.dps ? 'DPS (PoB2)' : 'PASSIVAS'}</div><div class="metric-val">${stats && stats.dps ? stats.dps.toLocaleString('pt-BR') : (passivas ? passivas.total : '—')}</div></div>
+        </div>
+
+        ${stats && (stats.fireRes != null || stats.coldRes != null || stats.lightningRes != null || stats.chaosRes != null) ? `
+          <div class="res-bar">
+            <span>RESISTÊNCIAS</span>
+            <span style="color:var(--red)">Fogo ${stats.fireRes != null ? `${stats.fireRes}%` : '—'}</span>
+            <span style="color:var(--blue)">Frio ${stats.coldRes != null ? `${stats.coldRes}%` : '—'}</span>
+            <span style="color:var(--gold)">Raio ${stats.lightningRes != null ? `${stats.lightningRes}%` : '—'}</span>
+            <span style="color:var(--purple)">Caos ${stats.chaosRes != null ? `${stats.chaosRes}%` : '—'}</span>
+          </div>
+        ` : ''}
+
+        <div class="card">
+          <div class="card-kicker">IMPORTAR DO PATH OF BUILDING 2 (PoB2) OU CTRL+C NO JOGO</div>
+          <div class="import-row">
+            <input id="input-pob2" class="text-input" type="text" placeholder="Cole aqui um código PoB2 ou link https://pobb.in/..." />
+            <button id="btn-import-pob2" class="btn-gold-solid" ${c.carregandoDetalhes ? 'disabled' : ''}>${c.carregandoDetalhes ? 'Importando…' : 'Importar PoB2'}</button>
+          </div>
+          ${buildsLocais.length ? `
+            <div class="import-row" style="margin-top:8px">
+              <select id="select-pob2-local" class="text-input">
+                ${buildsLocais.map((b) => `<option value="${esc(b.caminho)}">${esc(b.nome)}</option>`).join('')}
+              </select>
+              <button id="btn-import-pob2-local" class="btn-outline">Carregar build local</button>
+              <button id="btn-scan-pob2" class="btn-outline" title="Reescanear pasta do Path of Building 2">↻</button>
+            </div>
+          ` : `
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:8px">
+              <span class="page-sub" style="margin:0">Dica: salve sua build no Path of Building 2 (Documentos) ou passe o mouse nos itens do jogo e aperte <b>Ctrl+C</b> com o monitor ativo.</span>
+              <button id="btn-scan-pob2" class="btn-outline">Buscar pasta PoB2</button>
+            </div>
+          `}
         </div>
 
         <div class="card">
-          <div class="card-kicker">ITENS EQUIPADOS ${det ? `· ${items.length} encontrado(s)` : ''}</div>
-          ${!ativo ? `<p class="page-sub">Selecione um personagem na aba Minha Conta para visualizar os equipamentos.</p>` : `
-            <div class="equip-grid">
-              <div class="paperdoll">
-                ${slotDefs.map(([key, label, tall]) => {
-                  const it = porSlot[key];
-                  const itemKey = it ? (it.id || `${it.slot}:${it.name}`) : '';
-                  const sel = focado && it && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
-                  const rarCls = it ? `rar-${esc(it.raridade || 'normal')}` : '';
-                  return `
-                    <button class="doll-slot ${tall ? 'tall' : ''} ${it ? 'filled ' + rarCls : ''} ${sel ? 'active' : ''}" ${it ? `data-item-key="${esc(itemKey)}"` : 'disabled'} title="${it ? esc(it.name) : label}">
-                      ${it && it.icon ? `<img class="doll-ico" src="${esc(it.icon)}" alt="" />` : ''}
-                      <span class="doll-lbl">${it ? esc(it.name) : label}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-
-              <div class="slot-right">
-                ${focado ? `
-                  <div class="item-tooltip rar-${esc(focado.raridade || 'normal')}">
-                    <div class="tt-head">
-                      <div>
-                        <div class="tt-name">${esc(focado.name)}</div>
-                        ${focado.typeLine ? `<div class="tt-type">${esc(focado.typeLine)}</div>` : ''}
-                      </div>
-                      <span class="tt-slot">${esc(focado.slot)}${focado.ilvl ? ` · iLvl ${focado.ilvl}` : ''}</span>
-                    </div>
-                    ${focado.propriedades && focado.propriedades.length ? `<div class="tt-sec">${focado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
-                    ${focado.implicitMods && focado.implicitMods.length ? `<div class="tt-sec tt-imp">${focado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
-                    ${focado.enchantMods && focado.enchantMods.length ? `<div class="tt-sec tt-enc">${focado.enchantMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
-                    ${focado.explicitMods && focado.explicitMods.length ? `<div class="tt-sec tt-exp">${focado.explicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
-                    ${focado.corrupted ? `<div class="tt-corrupt">Corrompido</div>` : ''}
-                  </div>
-                ` : `
-                  <div class="slot-table">
-                    ${listaSlots.map(([key, label]) => {
-                      const it = porSlot[key];
-                      return `<div class="slot-row"><span class="slot-name">${label}</span><span class="slot-item">${it ? esc(it.name) : '—'}</span></div>`;
-                    }).join('')}
-                  </div>
-                  ${det && !items.length ? `<p class="page-sub" style="margin-top:10px">Nenhum item retornado ainda. Confira a aba <b>Logs (Back)</b> para ver os endpoints XHR capturados em pathofexile2.com.</p>` : `<p class="page-sub" style="margin-top:10px">Clique em <b>Carregar equipamentos</b> para buscar os itens, habilidades e passivas de <b>${esc(ativo.name)}</b>.</p>`}
-                `}
-              </div>
+          <div class="card-kicker">ITENS EQUIPADOS ${det ? `· ${items.length} encontrado(s)` : ''} ${c.ultimoItemClipboard ? `· Último Ctrl+C: ${esc(c.ultimoItemClipboard)}` : ''}</div>
+          <div class="equip-grid">
+            <div class="paperdoll">
+              ${slotDefs.map(([key, label, tall]) => {
+                const it = porSlot[key];
+                const itemKey = it ? (it.id || `${it.slot}:${it.name}`) : '';
+                const sel = focado && it && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
+                const rarCls = it ? `rar-${esc(it.raridade || 'normal')}` : '';
+                return `
+                  <button class="doll-slot ${tall ? 'tall' : ''} ${it ? 'filled ' + rarCls : ''} ${sel ? 'active' : ''}" ${it ? `data-item-key="${esc(itemKey)}"` : 'disabled'} title="${it ? esc(it.name) : label}">
+                    ${it && it.icon ? `<img class="doll-ico" src="${esc(it.icon)}" alt="" />` : ''}
+                    <span class="doll-lbl">${it ? esc(it.name) : label}</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
 
-            ${det && items.length ? `
-              <div class="slot-table" style="margin-top:14px">
-                ${items.map((it) => {
-                  const itemKey = it.id || `${it.slot}:${it.name}`;
-                  const sel = focado && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
-                  return `<button class="slot-row slot-btn ${sel ? 'active' : ''}" data-item-key="${esc(itemKey)}">
-                    <span class="slot-name">${esc(it.slot)}</span>
-                    <span class="slot-item rar-txt-${esc(it.raridade || 'normal')}">${esc(it.name)}${it.typeLine ? ` <span class="slot-type">${esc(it.typeLine)}</span>` : ''}</span>
-                    <span class="slot-mods">${(it.explicitMods || []).length} mod(s)</span>
-                  </button>`;
-                }).join('')}
-              </div>
-            ` : ''}
+            <div class="slot-right">
+              ${focado ? `
+                <div class="item-tooltip rar-${esc(focado.raridade || 'normal')}">
+                  <div class="tt-head">
+                    <div>
+                      <div class="tt-name">${esc(focado.name)}</div>
+                      ${focado.typeLine ? `<div class="tt-type">${esc(focado.typeLine)}</div>` : ''}
+                    </div>
+                    <span class="tt-slot">${esc(focado.slot)}${focado.ilvl ? ` · iLvl ${focado.ilvl}` : ''}</span>
+                  </div>
+                  ${focado.propriedades && focado.propriedades.length ? `<div class="tt-sec">${focado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
+                  ${focado.implicitMods && focado.implicitMods.length ? `<div class="tt-sec tt-imp">${focado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                  ${focado.enchantMods && focado.enchantMods.length ? `<div class="tt-sec tt-enc">${focado.enchantMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                  ${focado.runeMods && focado.runeMods.length ? `<div class="tt-sec tt-enc">${focado.runeMods.map((m) => `<div>${esc(m)} (runa)</div>`).join('')}</div>` : ''}
+                  ${focado.explicitMods && focado.explicitMods.length ? `<div class="tt-sec tt-exp">${focado.explicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
+                  ${focado.corrupted ? `<div class="tt-corrupt">Corrompido</div>` : ''}
+                </div>
+              ` : `
+                <div class="slot-table">
+                  ${listaSlots.map(([key, label]) => {
+                    const it = porSlot[key];
+                    return `<div class="slot-row"><span class="slot-name">${label}</span><span class="slot-item">${it ? esc(it.name) : '—'}</span></div>`;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+          </div>
 
-            ${det && det.diag && det.diag.length && !items.length ? `<div style="margin-top:10px;font-size:11px;color:var(--muted);line-height:1.5">${det.diag.map((d) => `<div>• ${esc(d)}</div>`).join('')}</div>` : ''}
-          `}
+          ${det && items.length ? `
+            <div class="slot-table" style="margin-top:14px">
+              ${items.map((it) => {
+                const itemKey = it.id || `${it.slot}:${it.name}`;
+                const sel = focado && (focado.id || `${focado.slot}:${focado.name}`) === itemKey;
+                return `<button class="slot-row slot-btn ${sel ? 'active' : ''}" data-item-key="${esc(itemKey)}">
+                  <span class="slot-name">${esc(it.slot)}</span>
+                  <span class="slot-item rar-txt-${esc(it.raridade || 'normal')}">${esc(it.name)}${it.typeLine ? ` <span class="slot-type">${esc(it.typeLine)}</span>` : ''}</span>
+                  <span class="slot-mods">${(it.explicitMods || []).length} mod(s)</span>
+                </button>`;
+              }).join('')}
+            </div>
+          ` : ''}
         </div>
       `;
       bindEvents();
@@ -423,11 +454,12 @@
 
     if (state.tab === 'config') {
       const pct = Math.round((state.overlay.opacidade || 0.96) * 100);
+      const oauth = c.oauth || { clientId: '', conectado: false, redirectUri: 'http://127.0.0.1:48123/oauth/callback' };
       root.innerHTML = `
         <div class="page-header">
           <div>
             <h1 class="page-title">Configurações do Overlay</h1>
-            <p class="page-sub">Ajuste opacidade, posição e modo click-through.</p>
+            <p class="page-sub">Ajuste opacidade, posição, click-through e API oficial OAuth 2.1 da GGG.</p>
           </div>
         </div>
         <div class="card">
@@ -443,6 +475,19 @@
             <button id="btn-reset-pos" class="btn-outline">Resetar Posição</button>
             <button id="btn-toggle-lock" class="btn-outline">${state.overlay.clickThrough ? 'Destravar Cliques' : 'Travar Cliques (F9)'}</button>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">API OFICIAL GGG — OAUTH 2.1 PKCE (${oauth.conectado ? 'CONECTADO' : 'OPCIONAL'})</div>
+          <p class="page-sub" style="margin-bottom:10px">Se você possuir um <b>client_id</b> aprovado pela Grinding Gear Games, informe abaixo para puxar equipamentos e baús diretamente da <code>api.pathofexile.com</code>.</p>
+          <div class="import-row">
+            <input id="input-oauth-id" class="text-input" type="text" value="${esc(oauth.clientId || '')}" placeholder="client_id aprovado pela GGG" />
+            <button id="btn-save-oauth" class="btn-outline">Salvar ID</button>
+            ${oauth.conectado
+              ? `<button id="btn-oauth-logout" class="btn-outline">Desconectar OAuth</button>`
+              : `<button id="btn-oauth-login" class="btn-gold-solid">Conectar OAuth 2.1</button>`}
+          </div>
+          <p class="page-sub" style="margin-top:8px">Redirect URI para cadastro na GGG: <code>${esc(oauth.redirectUri || 'http://127.0.0.1:48123/oauth/callback')}</code></p>
         </div>
       `;
       bindEvents();
@@ -510,6 +555,88 @@
         const ativo = charAtivo();
         const det = (ativo && state.conta.detalhes && state.conta.detalhes[ativo.name]) || null;
         if (det && det.url) contaBridge.abrirUrl(det.url);
+      };
+    }
+
+    const btnImportPob2 = document.getElementById('btn-import-pob2');
+    if (btnImportPob2) {
+      btnImportPob2.onclick = async () => {
+        const inp = document.getElementById('input-pob2');
+        const val = inp ? inp.value.trim() : '';
+        if (!val) return;
+        btnImportPob2.disabled = true;
+        btnImportPob2.textContent = 'Importando…';
+        const res = await contaBridge.importarPob2(val);
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnImportLocal = document.getElementById('btn-import-pob2-local');
+    if (btnImportLocal) {
+      btnImportLocal.onclick = async () => {
+        const sel = document.getElementById('select-pob2-local');
+        if (!sel || !sel.value) return;
+        const res = await contaBridge.importarPob2(sel.value);
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnScanPob2 = document.getElementById('btn-scan-pob2');
+    if (btnScanPob2) {
+      btnScanPob2.onclick = async () => {
+        const res = await contaBridge.listarBuildsLocais();
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnToggleClip = document.getElementById('btn-toggle-clip');
+    if (btnToggleClip) {
+      btnToggleClip.onclick = async () => {
+        const res = await contaBridge.monitorarClipboard(!state.conta.monitorClipboard);
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnReadClip = document.getElementById('btn-read-clip');
+    if (btnReadClip) {
+      btnReadClip.onclick = async () => {
+        const res = await contaBridge.lerClipboardAgora();
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnSaveOAuth = document.getElementById('btn-save-oauth');
+    if (btnSaveOAuth) {
+      btnSaveOAuth.onclick = async () => {
+        const inp = document.getElementById('input-oauth-id');
+        const res = await contaBridge.salvarOAuthClientId(inp ? inp.value : '');
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnOAuthLogin = document.getElementById('btn-oauth-login');
+    if (btnOAuthLogin) {
+      btnOAuthLogin.onclick = async () => {
+        const inp = document.getElementById('input-oauth-id');
+        if (inp && inp.value.trim()) await contaBridge.salvarOAuthClientId(inp.value.trim());
+        const res = await contaBridge.conectarOAuth();
+        aplicarEstadoConta(res);
+        render();
+      };
+    }
+
+    const btnOAuthLogout = document.getElementById('btn-oauth-logout');
+    if (btnOAuthLogout) {
+      btnOAuthLogout.onclick = async () => {
+        const res = await contaBridge.desconectarOAuth();
+        aplicarEstadoConta(res);
+        render();
       };
     }
 
@@ -614,7 +741,7 @@
 
   // Sem dados de exemplo: fora do Electron, informa que a conexão real ocorre no app Windows (.exe)
   function criarFallbackConta() {
-    const vazio = { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {} };
+    const vazio = { conectado: false, carregando: false, carregandoDetalhes: false, erro: null, erroDetalhes: null, chars: [], selecionado: null, detalhes: {}, buildsLocais: [], monitorClipboard: false, oauth: { clientId: '', conectado: false } };
     return {
       obter: () => Promise.resolve({ ...vazio }),
       conectar: () => Promise.resolve({
@@ -626,6 +753,13 @@
       selecionarPersonagem: () => Promise.resolve({ ...vazio }),
       obterDetalhes: () => Promise.resolve({ ...vazio }),
       abrirUrl: () => {},
+      listarBuildsLocais: () => Promise.resolve({ ...vazio }),
+      importarPob2: () => Promise.resolve({ ...vazio }),
+      lerClipboardAgora: () => Promise.resolve({ ...vazio }),
+      monitorarClipboard: () => Promise.resolve({ ...vazio }),
+      salvarOAuthClientId: () => Promise.resolve({ ...vazio }),
+      conectarOAuth: () => Promise.resolve({ ...vazio }),
+      desconectarOAuth: () => Promise.resolve({ ...vazio }),
       aoAtualizar: () => {},
     };
   }

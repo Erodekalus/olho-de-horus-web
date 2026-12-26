@@ -1,10 +1,13 @@
 'use strict';
 
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const contaGggMod = require('./core/conta-ggg.js');
 const loggerMod = require('./core/logger.js');
+const pob2Mod = require('./core/pob2-parser.js');
+const clipMod = require('./core/item-clipboard.js');
+const oauthMod = require('./core/oauth-ggg.js');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
@@ -157,6 +160,14 @@ function iniciar() {
       logger,
     });
 
+    const oauthGgg = oauthMod.criar({
+      pastaDados: PASTA_DADOS,
+      safeStorage,
+      fetchFn: (...args) => net.fetch(...args),
+      shell,
+      logger,
+    });
+
     const estadoConta = {
       conectado: contaGgg.estaConectado(),
       carregando: false,
@@ -168,7 +179,14 @@ function iniciar() {
       chars: [],
       selecionado: null,
       detalhes: {},
+      buildsLocais: pob2Mod.listarBuildsLocais(),
+      monitorClipboard: false,
+      ultimoItemClipboard: null,
+      oauth: oauthGgg.obterStatus(),
     };
+
+    let timerClipboard = null;
+    let ultimoTextoClipboard = '';
 
     function enviarConta() {
       if (win && !win.isDestroyed()) {
@@ -176,15 +194,108 @@ function iniciar() {
       }
     }
 
+    function salvarDetalhesLocal(nomeChar, det) {
+      try {
+        const slug = String(nomeChar || '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+        fs.mkdirSync(PASTA_DADOS, { recursive: true });
+        fs.writeFileSync(path.join(PASTA_DADOS, `ggg-det-${slug}.json`), JSON.stringify(det));
+      } catch {}
+    }
+
+    function aplicarItemClipboard(texto) {
+      const item = clipMod.parsearTextoItemPoe(texto);
+      if (!item) return null;
+      const alvo = estadoConta.selecionado || (estadoConta.chars[0] && estadoConta.chars[0].name) || 'Personagem';
+      const atual = estadoConta.detalhes[alvo] || {
+        charName: alvo,
+        fonte: 'clipboard',
+        items: [],
+        skills: [],
+        passivas: null,
+        diag: [],
+        atualizadoEm: Date.now(),
+      };
+      const lista = Array.isArray(atual.items) ? [...atual.items] : [];
+      let slotAlvo = item.slot;
+      if (slotAlvo === 'Ring' && lista.some((x) => x.slot === 'Ring') && !lista.some((x) => x.slot === 'Ring2')) {
+        slotAlvo = 'Ring2';
+      }
+      const itemFinal = { ...item, slot: slotAlvo, inventoryId: slotAlvo };
+      const idx = lista.findIndex((x) => x.slot === slotAlvo && slotAlvo !== 'Outro' && slotAlvo !== 'Flask' && slotAlvo !== 'Charm');
+      if (idx >= 0) lista[idx] = itemFinal;
+      else lista.unshift(itemFinal);
+
+      const novoDet = {
+        ...atual,
+        items: lista,
+        atualizadoEm: Date.now(),
+        diag: [`Último item via Ctrl+C: ${itemFinal.name} (${slotAlvo})`],
+      };
+      estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: novoDet };
+      estadoConta.ultimoItemClipboard = `${itemFinal.name} (${slotAlvo})`;
+      salvarDetalhesLocal(alvo, novoDet);
+      logger.info('CLIP', `Item capturado via Ctrl+C: ${itemFinal.name}`, { slot: slotAlvo, raridade: itemFinal.raridade });
+      enviarConta();
+      return itemFinal;
+    }
+
+    function definirMonitorClipboard(ativo) {
+      estadoConta.monitorClipboard = Boolean(ativo);
+      if (timerClipboard) {
+        clearInterval(timerClipboard);
+        timerClipboard = null;
+      }
+      if (estadoConta.monitorClipboard) {
+        ultimoTextoClipboard = clipboard.readText() || '';
+        logger.info('CLIP', 'Monitoramento de itens Ctrl+C ativado');
+        timerClipboard = setInterval(() => {
+          try {
+            const txt = clipboard.readText() || '';
+            if (txt && txt !== ultimoTextoClipboard) {
+              ultimoTextoClipboard = txt;
+              if (clipMod.ehTextoItemPoe(txt)) {
+                aplicarItemClipboard(txt);
+              }
+            }
+          } catch {}
+        }, 600);
+      } else {
+        logger.info('CLIP', 'Monitoramento de itens Ctrl+C desativado');
+      }
+      enviarConta();
+      return { ...estadoConta };
+    }
+
     async function atualizarDetalhes(nomeChar, forcar = false) {
       const alvo = String(nomeChar || estadoConta.selecionado || '').trim();
-      if (!alvo || !contaGgg.estaConectado()) return { ...estadoConta };
+      if (!alvo) return { ...estadoConta };
       estadoConta.carregandoDetalhes = true;
       estadoConta.erroDetalhes = null;
       enviarConta();
       try {
-        const det = await contaGgg.obterDetalhesPersonagem(alvo, forcar);
-        estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: det };
+        // Se OAuth 2.1 oficial estiver conectado, consulta api.pathofexile.com/character/poe2/{nome}
+        if (oauthGgg.obterStatus().conectado) {
+          const rawOauth = await oauthGgg.buscarPersonagemPoe2(alvo);
+          if (rawOauth && rawOauth.character) {
+            const ch = rawOauth.character;
+            const detOauth = {
+              charName: alvo,
+              fonte: 'oauth',
+              items: Array.isArray(ch.equipment) ? ch.equipment : [],
+              skills: Array.isArray(ch.skills) ? ch.skills : [],
+              passivas: ch.passives ? { total: (ch.passives.hashes || []).length, hashes: ch.passives.hashes || [], destaques: [] } : null,
+              diag: ['Carregado via API oficial OAuth 2.1 da GGG'],
+              atualizadoEm: Date.now(),
+            };
+            estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: detOauth };
+            salvarDetalhesLocal(alvo, detOauth);
+            return { ...estadoConta };
+          }
+        }
+        if (contaGgg.estaConectado()) {
+          const det = await contaGgg.obterDetalhesPersonagem(alvo, forcar);
+          estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: det };
+        }
       } catch (e) {
         estadoConta.erroDetalhes = e.message;
         logger.erro('DET', `Falha ao carregar detalhes de ${alvo}`, e.message);
@@ -278,6 +389,79 @@ function iniciar() {
       if (/^https:\/\/(www\.)?pathofexile2?\.com\//i.test(u)) {
         shell.openExternal(u);
       }
+    });
+
+    // ---------- Etapa 3: PoB2 (pasta local / código / pobb.in), Ctrl+C e OAuth 2.1 ----------
+    ipcMain.handle('pob2:listar-locais', () => {
+      estadoConta.buildsLocais = pob2Mod.listarBuildsLocais();
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('pob2:importar', async (_e, entrada) => {
+      estadoConta.carregandoDetalhes = true;
+      estadoConta.erroDetalhes = null;
+      enviarConta();
+      try {
+        const alvo = estadoConta.selecionado || (estadoConta.chars[0] && estadoConta.chars[0].name) || 'Build PoB2';
+        const det = await pob2Mod.importarPob2(entrada, {
+          fetchFn: (...args) => net.fetch(...args),
+          nomeFallback: alvo,
+        });
+        const chave = estadoConta.selecionado || det.charName || alvo;
+        estadoConta.detalhes = { ...estadoConta.detalhes, [chave]: { ...det, charName: chave } };
+        if (!estadoConta.selecionado) estadoConta.selecionado = chave;
+        salvarDetalhesLocal(chave, { ...det, charName: chave });
+        logger.info('POB2', `Build importada para "${chave}"`, {
+          itens: det.items.length,
+          skills: det.skills.length,
+          passivas: det.passivas ? det.passivas.total : 0,
+        });
+      } catch (e) {
+        estadoConta.erroDetalhes = e.message;
+        logger.erro('POB2', 'Falha ao importar PoB2', e.message);
+      } finally {
+        estadoConta.carregandoDetalhes = false;
+        enviarConta();
+      }
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('clip:ler-agora', () => {
+      estadoConta.erroDetalhes = null;
+      const txt = clipboard.readText() || '';
+      const item = aplicarItemClipboard(txt);
+      if (!item) {
+        estadoConta.erroDetalhes = 'A área de transferência não contém um item do PoE 2. Passe o mouse sobre um item no jogo e aperte Ctrl+C.';
+        enviarConta();
+      }
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('clip:monitorar', (_e, ativo) => definirMonitorClipboard(ativo));
+
+    ipcMain.handle('oauth:salvar-client-id', (_e, clientId) => {
+      estadoConta.oauth = oauthGgg.salvarClientId(clientId);
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('oauth:conectar', async () => {
+      estadoConta.erro = null;
+      try {
+        estadoConta.oauth = await oauthGgg.iniciarLogin();
+      } catch (e) {
+        estadoConta.erro = e.message;
+        logger.erro('OAUTH', 'Falha no login OAuth 2.1', e.message);
+      }
+      enviarConta();
+      return { ...estadoConta };
+    });
+
+    ipcMain.handle('oauth:desconectar', () => {
+      estadoConta.oauth = oauthGgg.desconectar();
+      enviarConta();
+      return { ...estadoConta };
     });
 
     if (contaGgg.estaConectado()) {
