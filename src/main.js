@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell, clipboard, desktopCapturer } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, net, session, safeStorage, shell, clipboard, desktopCapturer, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const contaGggMod = require('./core/conta-ggg.js');
@@ -10,6 +10,7 @@ const clipMod = require('./core/item-clipboard.js');
 const oauthMod = require('./core/oauth-ggg.js');
 const stashMod = require('./core/stash-manager.js');
 const capturaMod = require('./core/captura-jogo.js');
+const sessaoMod = require('./core/sessao-jogo.js');
 
 const RAIZ = path.join(__dirname, '..');
 const ICONE = path.join(RAIZ, 'icone', 'olho.png');
@@ -623,39 +624,95 @@ function iniciar() {
       return estadoCapturaAtual();
     }
 
-    // Monitora Client.txt do PoE 2 se encontrado (detecta mudança de área, level up, morte, trade)
-    if (cfgCaptura.clientTxt) {
-      try {
-        clientTxtPos = fs.statSync(cfgCaptura.clientTxt).size;
-        logger.info('CAPTURA', `Client.txt do PoE 2 detectado: ${cfgCaptura.clientTxt}`);
-        timerClientTxt = setInterval(() => {
-          try {
-            const st = fs.statSync(cfgCaptura.clientTxt);
-            if (st.size <= clientTxtPos) return;
-            const fd = fs.openSync(cfgCaptura.clientTxt, 'r');
-            const len = Math.min(65536, st.size - clientTxtPos);
-            const buf = Buffer.alloc(len);
-            fs.readSync(fd, buf, 0, len, clientTxtPos);
-            fs.closeSync(fd);
-            clientTxtPos = st.size;
+    // ---------- Fase 2: Monitor em Tempo Real Client.txt (Sessão + Trades + Mapas/h) ----------
+    let sessaoJogo = null;
+    function enviarSessao() {
+      if (win && !win.isDestroyed() && sessaoJogo) {
+        win.webContents.send('sessao:atualizada', sessaoJogo.obterEstado());
+      }
+    }
 
-            const linhas = buf.toString('utf8').split(/\r?\n/);
-            for (const l of linhas) {
-              const ev = capturaMod.parsearEventoClientTxt(l);
-              if (!ev) continue;
-              cfgCaptura.eventoAtual = ev.resumo;
-              if (ev.area) cfgCaptura.areaAtual = ev.area;
-              logger.info('EVENTO', ev.resumo);
-              if (cfgCaptura.ativoAuto && (ev.tipo === 'area' || ev.tipo === 'level_up' || ev.tipo === 'morte')) {
-                executarCaptura({ tag: ev.tipo === 'area' ? 'Mapa / Atlas' : cfgCaptura.tagAtual, nota: ev.resumo, evento: ev.tipo });
-              } else {
-                enviarCaptura();
-              }
+    sessaoJogo = sessaoMod.criar({
+      pastaDados: PASTA_DADOS,
+      logger,
+      onEvento: (ev, st) => {
+        cfgCaptura.eventoAtual = ev.resumo;
+        if (ev.area) cfgCaptura.areaAtual = ev.area;
+        cfgCaptura.clientTxt = st.caminhoArquivo;
+
+        if (ev.tipo === 'trade' && st.alertasTrade) {
+          try {
+            if (Notification && Notification.isSupported()) {
+              new Notification({
+                title: 'Olho de Horus · Sussurro de Trade',
+                body: ev.resumo,
+              }).show();
             }
           } catch {}
-        }, 2500);
-      } catch {}
+        }
+
+        if (cfgCaptura.ativoAuto && (ev.tipo === 'area' || ev.tipo === 'level_up' || ev.tipo === 'morte')) {
+          executarCaptura({
+            tag: ev.tipo === 'area' ? 'Mapa / Atlas' : cfgCaptura.tagAtual,
+            nota: ev.resumo,
+            evento: ev.tipo,
+          });
+        } else {
+          enviarCaptura();
+        }
+        enviarSessao();
+      },
+    });
+
+    cfgCaptura.clientTxt = sessaoJogo.obterEstado().caminhoArquivo;
+    if (cfgCaptura.clientTxt) {
+      sessaoJogo.lerRecentes();
+      sessaoJogo.iniciarMonitor();
     }
+
+    ipcMain.handle('sessao:obter', () => sessaoJogo.obterEstado());
+    ipcMain.handle('sessao:selecionar-arquivo', async () => {
+      const res = await dialog.showOpenDialog(win, {
+        title: 'Selecionar Client.txt do Path of Exile 2',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Log do PoE 2 (Client.txt)', extensions: ['txt'] },
+          { name: 'Todos os arquivos', extensions: ['*'] },
+        ],
+      });
+      if (!res.canceled && res.filePaths && res.filePaths[0]) {
+        const st = sessaoJogo.definirCaminho(res.filePaths[0]);
+        cfgCaptura.clientTxt = st.caminhoArquivo;
+        enviarCaptura();
+        enviarSessao();
+        return st;
+      }
+      return sessaoJogo.obterEstado();
+    });
+    ipcMain.handle('sessao:ler-recentes', () => {
+      const st = sessaoJogo.lerRecentes();
+      enviarSessao();
+      return st;
+    });
+    ipcMain.handle('sessao:zerar', () => {
+      const st = sessaoJogo.zerarSessao();
+      enviarSessao();
+      return st;
+    });
+    ipcMain.handle('sessao:alertas-trade', (_e, ativo) => {
+      const st = sessaoJogo.definirAlertasTrade(ativo);
+      enviarSessao();
+      return st;
+    });
+    ipcMain.handle('sessao:marcar-lidos', () => {
+      const st = sessaoJogo.marcarTradesLidos();
+      enviarSessao();
+      return st;
+    });
+    ipcMain.handle('sessao:copiar', (_e, texto) => {
+      clipboard.writeText(String(texto || ''));
+      return true;
+    });
 
     globalShortcut.register('F10', () => executarCaptura({ evento: 'atalho-F10' }));
 

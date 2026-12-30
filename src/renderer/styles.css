@@ -756,5 +756,60 @@ kbd {
 .cap-del { padding: 2px 6px; font-size: 10px; }
 .cap-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Fase 2: Sessão em Tempo Real (Client.txt) & Alertas de Trade */
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--gold);
+  color: #14110b;
+  font-size: 10px;
+  font-weight: 800;
+  align-items: center;
+  justify-content: center;
+}
+.trade-list { display: flex; flex-direction: column; gap: 8px; }
+.trade-card {
+  background: var(--bg-card-2);
+  border: 1px solid var(--border-gold);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.trade-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.trade-actions { display: flex; gap: 5px; }
+.trade-btn { padding: 4px 8px; font-size: 11px; }
+.trade-body { font-size: 12px; color: var(--text); }
+
+.timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.timeline-row {
+  display: grid;
+  grid-template-columns: 62px 20px 1fr;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.tl-time { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); }
+.tl-ico { text-align: center; }
+.tl-msg { color: var(--text); }
+
+
 
 

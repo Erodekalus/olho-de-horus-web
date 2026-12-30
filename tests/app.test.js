@@ -295,6 +295,42 @@ test('captura-jogo parseia eventos do Client.txt e persiste dataset da Fase 2', 
   fs.rmSync(pasta, { recursive: true, force: true });
 });
 
+test('sessao-jogo parseia áreas, trades, level up, morte e calcula métricas de mapa', () => {
+  const sessaoMod = require('../src/core/sessao-jogo.js');
+  const pasta = criarPastaTemp();
+  const arqLog = path.join(pasta, 'Client.txt');
+
+  fs.writeFileSync(arqLog, [
+    '2026/12/29 20:00:00 100 [INFO Client 1] : You have entered Clearfell Encampment.',
+    '2026/12/29 20:01:00 101 [INFO Client 1] : You have entered The Grim Tangle.',
+    '2026/12/29 20:04:00 102 [INFO Client 1] : xMAELSTROMx (Lich) is now level 46',
+    '2026/12/29 20:05:00 103 [INFO Client 1] : xMAELSTROMx has been slain.',
+    '2026/12/29 20:06:00 104 [INFO Client 1] : You have entered Hideout.',
+    '2026/12/29 20:06:30 105 [INFO Client 1] @From ExileBuyer: Hi, I would like to buy your Viper Shroud listed for 25 exalted in Conquerors of Wraeclast (stash tab "Venda"; position: left 3, top 4)',
+  ].join('\n'));
+
+  const mgr = sessaoMod.criar({ pastaDados: pasta, logger: null });
+  const st = mgr.definirCaminho(arqLog);
+  mgr.pararMonitor();
+
+  assert.equal(st.areaAtual, 'Hideout');
+  assert.equal(st.totalMapas, 1);
+  assert.equal(st.tempoMedioMapaSeg, 300);
+  assert.equal(st.levelUps, 1);
+  assert.equal(st.mortes, 1);
+  assert.equal(st.trades.length, 1);
+  assert.equal(st.trades[0].remetente, 'ExileBuyer');
+  assert.equal(st.trades[0].item, 'Viper Shroud');
+  assert.equal(st.trades[0].preco, '25 exalted');
+  assert.equal(st.trades[0].aba, 'Venda');
+
+  const zerado = mgr.zerarSessao();
+  assert.equal(zerado.totalMapas, 0);
+  assert.equal(zerado.trades.length, 0);
+
+  fs.rmSync(pasta, { recursive: true, force: true });
+});
+
 test('arquivos principais do renderer existem e não possuem erros de sintaxe', () => {
   const raiz = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(raiz, 'src/renderer/index.html'), 'utf8');
@@ -304,16 +340,19 @@ test('arquivos principais do renderer existem e não possuem erros de sintaxe', 
   assert.match(html, /id="conteudo"/);
   assert.match(html, /data-tab="personagem"/);
   assert.match(html, /data-tab="baus"/);
+  assert.match(html, /data-tab="sessao"/);
   assert.match(html, /data-tab="capturas"/);
   assert.match(html, /data-tab="habilidades"/);
   assert.match(html, /data-tab="passivas"/);
   assert.match(css, /\.item-tooltip/);
   assert.match(css, /\.stash-tabs-bar/);
   assert.match(css, /\.cap-grid/);
+  assert.match(css, /\.trade-card/);
   assert.match(js, /importarPob2/);
   assert.match(js, /monitorarClipboard/);
   assert.match(js, /stashCriarAba/);
   assert.match(js, /stashGerarRegex/);
   assert.match(js, /capturaBridge/);
+  assert.match(js, /sessaoBridge/);
   assert.match(js, /conectarOAuth/);
 });

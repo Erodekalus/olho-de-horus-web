@@ -55,3 +55,14 @@ contextBridge.exposeInMainWorld('horusCaptura', {
   abrirPasta: () => ipcRenderer.invoke('captura:abrir-pasta'),
   aoAtualizar: (cb) => ipcRenderer.on('captura:atualizada', (_e, dados) => cb(dados)),
 });
+
+contextBridge.exposeInMainWorld('horusSessao', {
+  obter: () => ipcRenderer.invoke('sessao:obter'),
+  selecionarArquivo: () => ipcRenderer.invoke('sessao:selecionar-arquivo'),
+  lerRecentes: () => ipcRenderer.invoke('sessao:ler-recentes'),
+  zerar: () => ipcRenderer.invoke('sessao:zerar'),
+  alternarAlertasTrade: (ativo) => ipcRenderer.invoke('sessao:alertas-trade', ativo),
+  marcarLidos: () => ipcRenderer.invoke('sessao:marcar-lidos'),
+  copiar: (texto) => ipcRenderer.invoke('sessao:copiar', texto),
+  aoAtualizar: (cb) => ipcRenderer.on('sessao:atualizada', (_e, dados) => cb(dados)),
+});

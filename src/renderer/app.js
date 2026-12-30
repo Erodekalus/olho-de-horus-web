@@ -33,6 +33,23 @@
     abrirPasta: () => {},
     aoAtualizar: () => {},
   };
+  const sessaoBridge = window.horusSessao || {
+    obter: () => Promise.resolve({ caminhoArquivo: null, monitorando: false, alertasTrade: true, areaAtual: null, totalMapas: 0, mapasPorHora: 0, tempoMedioMapaSeg: 0, tempoAreaAtualSeg: 0, mortes: 0, levelUps: 0, tradesNaoLidos: 0, trades: [], eventos: [] }),
+    selecionarArquivo: () => Promise.resolve({}),
+    lerRecentes: () => Promise.resolve({}),
+    zerar: () => Promise.resolve({ totalMapas: 0, mortes: 0, levelUps: 0, trades: [], eventos: [] }),
+    alternarAlertasTrade: (v) => Promise.resolve({ alertasTrade: Boolean(v) }),
+    marcarLidos: () => Promise.resolve({ tradesNaoLidos: 0 }),
+    copiar: (t) => { navigator.clipboard?.writeText(String(t || '')).catch(() => {}); return Promise.resolve(true); },
+    aoAtualizar: () => {},
+  };
+
+  const fmtDur = (seg) => {
+    const s = Math.max(0, Math.floor(Number(seg) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}m ${String(r).padStart(2, '0')}s`;
+  };
 
   const state = {
     tab: 'inicio',
@@ -44,7 +61,8 @@
     stashMinIlvl: '',
     stashItemFocado: null,
     stashRegexRes: null,
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.1.0' },
+    sessaoFiltro: 'todos',
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.2.0' },
     conta: {
       conectado: false,
       carregando: false,
@@ -62,6 +80,7 @@
     },
     logs: { linhas: [], caminho: '' },
     captura: { pastaCapturas: '', tags: ['Combate', 'Inventário', 'Baú', 'Habilidades', 'Árvore Passiva', 'Mapa / Atlas', 'Trade / Loja', 'Outro'], total: 0, capturas: [], ativoAuto: false, intervaloSeg: 15, tagAtual: 'Combate', eventoAtual: null, clientTxt: null },
+    sessao: { caminhoArquivo: null, monitorando: false, alertasTrade: true, areaAtual: null, totalMapas: 0, mapasPorHora: 0, tempoMedioMapaSeg: 0, tempoAreaAtualSeg: 0, mortes: 0, levelUps: 0, tradesNaoLidos: 0, trades: [], eventos: [] },
   };
 
   function aplicarEstadoOverlay(ov) {
@@ -608,6 +627,94 @@
       return;
     }
 
+    if (state.tab === 'sessao') {
+      const s = state.sessao || {};
+      const filtro = state.sessaoFiltro || 'todos';
+      const evs = (s.eventos || []).filter((e) => {
+        if (filtro === 'areas') return e.tipo === 'area';
+        if (filtro === 'trades') return e.tipo === 'trade' || e.tipo === 'whisper';
+        if (filtro === 'combate') return e.tipo === 'morte' || e.tipo === 'level_up';
+        return true;
+      });
+      const tempoAtual = s.entradaAreaEm ? Math.max(0, Math.round((Date.now() - s.entradaAreaEm) / 1000)) : (s.tempoAreaAtualSeg || 0);
+      const iconeEv = (tipo) => ({ area: '🗺️', trade: '💰', whisper: '💬', level_up: '⬆️', morte: '💀' }[tipo] || '•');
+
+      root.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Sessão em Tempo Real (Client.txt)</h1>
+            <p class="page-sub">${s.caminhoArquivo ? `Monitorando: ${esc(s.caminhoArquivo)}` : 'Selecione o arquivo Client.txt do Path of Exile 2 para acompanhar mapas, trades e eventos ao vivo.'}</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="btn-sessao-arquivo" class="btn-gold-solid">${s.caminhoArquivo ? 'Trocar Client.txt' : 'Selecionar Client.txt…'}</button>
+            <button id="btn-sessao-recentes" class="btn-outline">Ler histórico</button>
+            <button id="btn-sessao-alertas" class="${s.alertasTrade ? 'pill-btn locked' : 'btn-outline'}">${s.alertasTrade ? '🔔 Alerta Trade ON' : '🔕 Alerta Trade OFF'}</button>
+            <button id="btn-sessao-zerar" class="btn-outline">Zerar</button>
+          </div>
+        </div>
+
+        <div class="metrics-strip">
+          <div class="metric-cell">
+            <div class="metric-lbl">ÁREA ATUAL (${fmtDur(tempoAtual)})</div>
+            <div class="metric-val" style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.areaAtual || '—')}">${esc(s.areaAtual || '—')}</div>
+          </div>
+          <div class="metric-cell"><div class="metric-lbl">MAPAS / HORA</div><div class="metric-val">${s.mapasPorHora || 0} <small style="font-size:11px;color:var(--muted)">(${s.totalMapas || 0} tot)</small></div></div>
+          <div class="metric-cell"><div class="metric-lbl">MÉDIA / MAPA</div><div class="metric-val">${s.tempoMedioMapaSeg ? fmtDur(s.tempoMedioMapaSeg) : '—'}</div></div>
+          <div class="metric-cell"><div class="metric-lbl">LVL UP / MORTES</div><div class="metric-val"><span style="color:var(--green)">+${s.levelUps || 0}</span> / <span style="color:var(--red)">${s.mortes || 0}</span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">SUSSURROS DE TRADE RECEBIDOS (${(s.trades || []).length})</div>
+          ${(s.trades || []).length ? `
+            <div class="trade-list">
+              ${s.trades.slice(0, 8).map((tr) => `
+                <div class="trade-card">
+                  <div class="trade-head">
+                    <div>
+                      <b style="color:var(--gold)">${esc(tr.remetente)}</b>
+                      ${tr.preco ? `<span class="char-badge" style="margin-left:6px">${esc(tr.preco)}</span>` : ''}
+                      <span style="font-size:11px;color:var(--muted);margin-left:6px">${new Date(tr.ts).toLocaleTimeString('pt-BR')}</span>
+                    </div>
+                    <div class="trade-actions">
+                      <button class="btn-gold-solid trade-btn" data-copy-txt="${esc(`/invite ${tr.remetente}`)}">/invite</button>
+                      <button class="btn-outline trade-btn" data-copy-txt="${esc(`@${tr.remetente} 1 sec, finishing map`)}">1 sec</button>
+                      <button class="btn-outline trade-btn" data-copy-txt="${esc(`@${tr.remetente} sold, sorry`)}">Vendido</button>
+                      <button class="btn-outline trade-btn" data-copy-txt="${esc(`@${tr.remetente} ty!`)}">ty!</button>
+                    </div>
+                  </div>
+                  <div class="trade-body">${tr.item ? `<b>${esc(tr.item)}</b>` : esc(tr.mensagem)}${tr.aba ? ` · Aba: <b>${esc(tr.aba)}</b>${tr.posicao ? ` (${esc(tr.posicao)})` : ''}` : ''}</div>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<p class="page-sub">Nenhum sussurro de trade registrado nesta sessão. Assim que alguém mandar mensagem comprando um item no PoE 2, aparece aqui com botão rápido de <code>/invite</code>.</p>`}
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px">
+            <div class="card-kicker" style="margin:0">TIMELINE DE EVENTOS (${evs.length})</div>
+            <div style="display:flex;gap:6px">
+              ${[['todos', 'Todos'], ['areas', 'Áreas'], ['trades', 'Trades'], ['combate', 'Mortes / Level']].map(([k, lbl]) => `
+                <button class="btn-outline ${filtro === k ? 'pill-btn' : ''}" data-sessao-filtro="${k}" style="padding:3px 9px;font-size:11px">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+          ${evs.length ? `
+            <div class="timeline-list">
+              ${evs.slice(0, 40).map((e) => `
+                <div class="timeline-row">
+                  <span class="tl-time">${new Date(e.ts).toLocaleTimeString('pt-BR')}</span>
+                  <span class="tl-ico">${iconeEv(e.tipo)}</span>
+                  <span class="tl-msg">${esc(e.resumo)}</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<p class="page-sub">Aguardando eventos do jogo em <code>Client.txt</code>…</p>`}
+        </div>
+      `;
+      bindEvents();
+      return;
+    }
+
     if (state.tab === 'capturas') {
       const cap = state.captura || { tags: [], capturas: [], total: 0 };
       const tags = cap.tags && cap.tags.length ? cap.tags : ['Combate', 'Inventário', 'Baú', 'Habilidades', 'Árvore Passiva', 'Mapa / Atlas', 'Trade / Loja', 'Outro'];
@@ -1088,11 +1195,73 @@
         render();
       };
     });
+
+    // Eventos da aba Sessão (Live Client.txt)
+    const btnSessArq = document.getElementById('btn-sessao-arquivo');
+    if (btnSessArq) btnSessArq.onclick = async () => {
+      const res = await sessaoBridge.selecionarArquivo();
+      if (res) state.sessao = { ...state.sessao, ...res };
+      atualizarBadgeTrade();
+      render();
+    };
+
+    const btnSessRec = document.getElementById('btn-sessao-recentes');
+    if (btnSessRec) btnSessRec.onclick = async () => {
+      const res = await sessaoBridge.lerRecentes();
+      if (res) state.sessao = { ...state.sessao, ...res };
+      atualizarBadgeTrade();
+      render();
+    };
+
+    const btnSessAlert = document.getElementById('btn-sessao-alertas');
+    if (btnSessAlert) btnSessAlert.onclick = async () => {
+      const res = await sessaoBridge.alternarAlertasTrade(!state.sessao.alertasTrade);
+      if (res) state.sessao = { ...state.sessao, ...res };
+      render();
+    };
+
+    const btnSessZerar = document.getElementById('btn-sessao-zerar');
+    if (btnSessZerar) btnSessZerar.onclick = async () => {
+      const res = await sessaoBridge.zerar();
+      if (res) state.sessao = { ...state.sessao, ...res };
+      atualizarBadgeTrade();
+      render();
+    };
+
+    document.querySelectorAll('[data-sessao-filtro]').forEach((el) => {
+      el.onclick = () => {
+        state.sessaoFiltro = el.dataset.sessaoFiltro;
+        render();
+      };
+    });
+
+    document.querySelectorAll('[data-copy-txt]').forEach((el) => {
+      el.onclick = async () => {
+        await sessaoBridge.copiar(el.dataset.copyTxt);
+        const orig = el.textContent;
+        el.textContent = 'Copiado!';
+        setTimeout(() => { el.textContent = orig; }, 1100);
+      };
+    });
+  }
+
+  function atualizarBadgeTrade() {
+    const b = document.getElementById('badge-trade');
+    if (!b) return;
+    const n = Number(state.sessao && state.sessao.tradesNaoLidos) || 0;
+    b.style.display = n > 0 ? 'inline-flex' : 'none';
+    b.textContent = String(n > 9 ? '9+' : n);
   }
 
   document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
     btn.onclick = () => {
       state.tab = btn.dataset.tab;
+      if (state.tab === 'sessao' && state.sessao && state.sessao.tradesNaoLidos > 0) {
+        sessaoBridge.marcarLidos().then((res) => {
+          if (res) state.sessao = { ...state.sessao, ...res };
+          atualizarBadgeTrade();
+        });
+      }
       render();
     };
   });
@@ -1147,11 +1316,19 @@
     if (state.tab === 'capturas') render();
   });
 
-  Promise.all([overlayBridge.obterEstado(), contaBridge.obter(), logsBridge.obter(), capturaBridge.obter()]).then(([ov, c, lg, cap]) => {
+  sessaoBridge.aoAtualizar((s) => {
+    if (s) state.sessao = { ...state.sessao, ...s };
+    atualizarBadgeTrade();
+    if (state.tab === 'sessao') render();
+  });
+
+  Promise.all([overlayBridge.obterEstado(), contaBridge.obter(), logsBridge.obter(), capturaBridge.obter(), sessaoBridge.obter()]).then(([ov, c, lg, cap, ses]) => {
     aplicarEstadoOverlay(ov);
     aplicarEstadoConta(c);
     if (lg) state.logs = lg;
     if (cap) state.captura = { ...state.captura, ...cap };
+    if (ses) state.sessao = { ...state.sessao, ...ses };
+    atualizarBadgeTrade();
     render();
   });
 
