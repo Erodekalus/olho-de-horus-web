@@ -62,7 +62,7 @@
     stashItemFocado: null,
     stashRegexRes: null,
     sessaoFiltro: 'todos',
-    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.2.0' },
+    overlay: { visivel: true, clickThrough: false, opacidade: 0.96, versao: '1.2.1' },
     conta: {
       conectado: false,
       carregando: false,
@@ -390,6 +390,12 @@
                     </div>
                     <span class="tt-slot">${esc(focado.slot)}${focado.ilvl ? ` · iLvl ${focado.ilvl}` : ''}</span>
                   </div>
+                  ${focado.avaliacao && focado.avaliacao.destaque ? `
+                    <div class="tt-val ${focado.avaliacao.nivel === 'ouro' ? 'ouro' : ''}">
+                      <div class="tt-val-title">${focado.avaliacao.nivel === 'ouro' ? '★ Base / Item Ouro (PoE 2)' : '★ Destaque de Valor (PoE 2)'}</div>
+                      ${(focado.avaliacao.motivos || []).map((m) => `<div>${esc(m)}</div>`).join('')}
+                    </div>
+                  ` : ''}
                   ${focado.propriedades && focado.propriedades.length ? `<div class="tt-sec">${focado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
                   ${focado.implicitMods && focado.implicitMods.length ? `<div class="tt-sec tt-imp">${focado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
                   ${focado.enchantMods && focado.enchantMods.length ? `<div class="tt-sec tt-enc">${focado.enchantMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
@@ -533,6 +539,12 @@
                       </div>
                       <button id="btn-del-stash-item" class="btn-outline" data-aba-id="${esc(abaAtual.id)}" data-item-id="${esc(itemBauFocado.id)}" style="padding:3px 8px;font-size:11px">Remover</button>
                     </div>
+                    ${itemBauFocado.avaliacao && itemBauFocado.avaliacao.destaque ? `
+                      <div class="tt-val ${itemBauFocado.avaliacao.nivel === 'ouro' ? 'ouro' : ''}">
+                        <div class="tt-val-title">${itemBauFocado.avaliacao.nivel === 'ouro' ? '★ Base / Item Ouro (PoE 2)' : '★ Destaque de Valor (PoE 2)'}</div>
+                        ${(itemBauFocado.avaliacao.motivos || []).map((m) => `<div>${esc(m)}</div>`).join('')}
+                      </div>
+                    ` : ''}
                     ${itemBauFocado.propriedades && itemBauFocado.propriedades.length ? `<div class="tt-sec">${itemBauFocado.propriedades.map((p) => `<div><span>${esc(p.name)}:</span> <b>${esc(p.val)}</b></div>`).join('')}</div>` : ''}
                     ${itemBauFocado.implicitMods && itemBauFocado.implicitMods.length ? `<div class="tt-sec tt-imp">${itemBauFocado.implicitMods.map((m) => `<div>${esc(m)}</div>`).join('')}</div>` : ''}
                     ${itemBauFocado.runeMods && itemBauFocado.runeMods.length ? `<div class="tt-sec tt-enc">${itemBauFocado.runeMods.map((m) => `<div>${esc(m)} (runa)</div>`).join('')}</div>` : ''}

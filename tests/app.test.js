@@ -345,6 +345,7 @@ test('arquivos principais do renderer existem e não possuem erros de sintaxe', 
   assert.match(html, /data-tab="habilidades"/);
   assert.match(html, /data-tab="passivas"/);
   assert.match(css, /\.item-tooltip/);
+  assert.match(css, /\.tt-val/);
   assert.match(css, /\.stash-tabs-bar/);
   assert.match(css, /\.cap-grid/);
   assert.match(css, /\.trade-card/);
@@ -356,3 +357,77 @@ test('arquivos principais do renderer existem e não possuem erros de sintaxe', 
   assert.match(js, /sessaoBridge/);
   assert.match(js, /conectarOAuth/);
 });
+
+test('item-clipboard parseia itens em PT-BR e detecta bases valiosas de Orbe da Chance e crafting', () => {
+  const txtCinto = [
+    'Classe do Item: Cintos',
+    'Raridade: Normal',
+    'Cinto de Utilidade',
+    '--------',
+    'Nível do Item: 78',
+    '--------',
+    '20% de efeito de Frascos aplicados a você é transferido aos seus Lacaios (implícito)',
+  ].join('\n');
+
+  const cinto = clipMod.parsearTextoItemPoe(txtCinto);
+  assert.ok(cinto);
+  assert.equal(cinto.slot, 'Belt');
+  assert.equal(cinto.raridade, 'normal');
+  assert.equal(cinto.ilvl, 78);
+  assert.equal(cinto.implicitMods.length, 1);
+  assert.ok(cinto.avaliacao && cinto.avaliacao.destaque);
+  assert.equal(cinto.avaliacao.nivel, 'ouro');
+  assert.match(cinto.avaliacao.resumo, /Sangue Mágico/);
+
+  const txtBotas = [
+    'Classe do Item: Botas',
+    'Raridade: Normal',
+    'Botas de Couro',
+    '--------',
+    'Nível do Item: 82',
+  ].join('\n');
+  const botas = clipMod.parsearTextoItemPoe(txtBotas);
+  assert.ok(botas);
+  assert.equal(botas.slot, 'Boots');
+  assert.ok(botas.avaliacao && botas.avaliacao.destaque);
+  assert.match(botas.avaliacao.resumo, /35% Velocidade de Movimento/);
+
+  const txtRaroPt = [
+    'Classe do Item: Peitorais',
+    'Raridade: Raro',
+    'Manto do Eclipse',
+    'Couraça do Senhor da Guerra',
+    '--------',
+    'Armadura: 840',
+    '--------',
+    'Requisitos:',
+    'Nível: 72',
+    '--------',
+    'Encaixes: S S',
+    '--------',
+    'Nível do Item: 83',
+    '--------',
+    '+45 de Espírito (implícito)',
+    '--------',
+    '+12% a todas as Resistências Elementais (runa)',
+    '--------',
+    '+120 de Vida Máxima',
+    '+55 de Espírito',
+    '--------',
+    'Corrompido',
+  ].join('\n');
+
+  const raro = clipMod.parsearTextoItemPoe(txtRaroPt);
+  assert.ok(raro);
+  assert.equal(raro.slot, 'BodyArmour');
+  assert.equal(raro.raridade, 'rare');
+  assert.equal(raro.name, 'Manto do Eclipse');
+  assert.equal(raro.typeLine, 'Couraça do Senhor da Guerra');
+  assert.equal(raro.ilvl, 83);
+  assert.equal(raro.corrupted, true);
+  assert.equal(raro.implicitMods.length, 1);
+  assert.equal(raro.runeMods.length, 1);
+  assert.equal(raro.explicitMods.length, 2);
+  assert.ok(raro.avaliacao && raro.avaliacao.destaque);
+});
+

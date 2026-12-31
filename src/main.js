@@ -212,14 +212,39 @@ function iniciar() {
       } catch {}
     }
 
+    function notificarItemValioso(item) {
+      if (!item || !item.avaliacao || !item.avaliacao.destaque) return;
+      logger.info('VALOR', `Base/Item valioso detectado: ${item.name} — ${item.avaliacao.resumo}`, {
+        nivel: item.avaliacao.nivel,
+        ilvl: item.ilvl,
+        raridade: item.raridade,
+        motivos: item.avaliacao.motivos,
+      });
+      try {
+        if (Notification && Notification.isSupported()) {
+          const titulo = item.avaliacao.nivel === 'ouro'
+            ? 'Olho de Horus · Base/Item OURO!'
+            : 'Olho de Horus · Base/Item Valioso';
+          new Notification({
+            title: titulo,
+            body: `${item.name}${item.ilvl ? ` (iLvl ${item.ilvl})` : ''}\n${item.avaliacao.resumo}`,
+            icon: fs.existsSync(ICONE) ? ICONE : undefined,
+          }).show();
+        }
+      } catch {}
+    }
+
     function aplicarItemClipboard(texto, destinoForcado = null) {
       const item = clipMod.parsearTextoItemPoe(texto);
       if (!item) return null;
       const destino = destinoForcado || estadoConta.destinoClipboard || 'personagem';
+      notificarItemValioso(item);
 
       if (destino === 'bau') {
         estadoConta.stash = stashMgr.adicionarItem(item);
-        estadoConta.ultimoItemClipboard = `Baú: ${item.name}`;
+        estadoConta.ultimoItemClipboard = item.avaliacao && item.avaliacao.destaque
+          ? `Baú: ${item.name} · ${item.avaliacao.resumo}`
+          : `Baú: ${item.name}`;
         enviarConta();
         return item;
       }
@@ -251,7 +276,9 @@ function iniciar() {
         diag: [`Último item via Ctrl+C: ${itemFinal.name} (${slotAlvo})`],
       };
       estadoConta.detalhes = { ...estadoConta.detalhes, [alvo]: novoDet };
-      estadoConta.ultimoItemClipboard = `${itemFinal.name} (${slotAlvo})`;
+      estadoConta.ultimoItemClipboard = itemFinal.avaliacao && itemFinal.avaliacao.destaque
+        ? `${itemFinal.name} (${slotAlvo}) · ${itemFinal.avaliacao.resumo}`
+        : `${itemFinal.name} (${slotAlvo})`;
       salvarDetalhesLocal(alvo, novoDet);
       logger.info('CLIP', `Item capturado via Ctrl+C: ${itemFinal.name}`, { slot: slotAlvo, raridade: itemFinal.raridade });
       enviarConta();
